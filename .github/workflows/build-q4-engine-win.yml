@@ -221,6 +221,8 @@ jobs:
           rem CUDA 13.5's CCCL 3.5 hard-errors unless cl uses the standard-conforming
           rem preprocessor; host flags reach cl through nvcc's -Xcompiler.
           set "STRATA_CMAKE_EXTRA=-DSTRATA_GEOMETRY=%GEOMETRY% %EXTRA_CMAKE%"
+          rem the picture reader is configured by build_vision_windows.bat: it needs the same flag
+          if /i "%VARIANT%"=="cuda135" set "VISION_CMAKE_EXTRA=-DCMAKE_CUDA_FLAGS=-Xcompiler=/Zc:preprocessor"
           echo configure extra: %STRATA_CMAKE_EXTRA%
           python tools\packaging\build_cuda_windows.py %VARIANT%
           if errorlevel 1 (echo build_cuda_windows.py failed & exit /b 1)
