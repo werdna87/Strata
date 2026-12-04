@@ -15,6 +15,7 @@ imports from the toolkit), --verify and binary_deps.py.
 
 Settings (environment, all optional):
   STRATA_CMAKE_EXTRA  more engine configure arguments (they come last on the configure line)
+  SHAPE               build and package the engine of a model shape (its own component strata-<shape>, as tools/packaging/shape_build.sh does on the other platforms)
   BUILD / BUILD_VISION_DIR / OUT   the engine build folder, the reader's build folder, the package folder
   ARCHS               the architecture list instead of the variant's (semicolons, e.g. 120; the last one also gets PTX), as in build_cuda_linux.sh
   BUILD_JOBS          compile jobs (default 6: the CUDA compiler takes several GB of RAM per job)
@@ -85,6 +86,31 @@ def configure_args(src: Path, build: Path, variant: str, cuda: Path, extra: list
 def keep_symbols() -> bool:
     """The release keeps a PDB per exe (owner decision 2026-11-25); STRATA_KEEP_SYMBOLS=0 builds without (a test build)."""
     return os.environ.get("STRATA_KEEP_SYMBOLS", "1") != "0"
+
+
+def shape_names() -> tuple[str, list[str], list[str]]:
+    """SHAPE=<geometry> - the Windows twin of tools/packaging/shape_build.sh: build the engine for that model
+    shape and package it as its own component (strata-<shape>), which terminal/strata_control/shape_engine.py
+    resolves the way the app resolves a shape engine. Returns (shape, configure arguments, package arguments)."""
+    shape = os.environ.get("SHAPE", "").strip()
+    if not shape:
+        return "", [], []
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", shape):
+        fail(f"SHAPE={shape!r} is not a geometry name (lower case letters, digits and _)")
+    cmake, pkg = [], ["--shape", shape]
+    if "STRATA_GEOMETRY" not in (os.environ.get("STRATA_CMAKE_EXTRA") or ""):
+        hdr = REPO / "engine" / "include" / "strata" / "core" / "geometries" / (shape + ".hpp")
+        if not hdr.is_file():
+            fail(f"SHAPE={shape}: no {hdr} (name the header with STRATA_CMAKE_EXTRA=-DSTRATA_GEOMETRY_FILE=<abs path>)")
+        cmake.append("-DSTRATA_GEOMETRY=" + shape)
+    return shape, cmake, pkg
+
+
+def shape_check(program: Path, shape: str, env: dict) -> None:
+    """The built program must report the shape it was compiled for (shape_build.sh's shape_check)."""
+    r = subprocess.run([str(program), "--geometry"], capture_output=True, text=True, env=env, errors="replace")
+    if shape not in ((r.stdout or "") + (r.stderr or "")):
+        fail(f"SHAPE={shape}: {program.name} --geometry said {(r.stdout or r.stderr or '').strip()[:120]!r}")
 
 
 def engine_targets(cmake: str, build: Path, env=None) -> list[str]:
@@ -173,6 +199,7 @@ def main(argv: list[str]) -> int:
     out = Path(os.environ.get("OUT") or src / ("out-engine-win-" + variant))
     jobs = os.environ.get("BUILD_JOBS") or "6"
     extra = (os.environ.get("STRATA_CMAKE_EXTRA") or "").split()
+    shape, shape_cmake, shape_pkg = shape_names()
     version, commit = project_version(ENGINE_SRC), source_commit(src)
     cuda = find_cuda(variant)
     env = msvc_env()
@@ -180,7 +207,7 @@ def main(argv: list[str]) -> int:
     env["PATH"] = str(cuda / "bin") + os.pathsep + env.get("PATH", "")
     cmake = shutil.which("cmake", path=env["PATH"]) or fail("cmake not found")
 
-    run([cmake, *configure_args(ENGINE_SRC, build, variant, cuda, extra, archs)], env)
+    run([cmake, *configure_args(ENGINE_SRC, build, variant, cuda, extra + shape_cmake, archs)], env)
     targets = engine_targets(cmake, build, env)
     print("engine targets: " + " ".join(targets), flush=True)
     run([cmake, "--build", str(build), "-j", jobs, "--target", *targets], env)
@@ -212,13 +239,19 @@ def main(argv: list[str]) -> int:
         cmd = [py, str(PACKAGING / "package_engine.py"), "--src", str(stage), "--backend", "cuda", "--version", version, "--out", str(out),
                *[x for a in archs for x in ("--arch", "sm_%d" % a)], "--arch", "compute_%d" % archs[-1], "--min-driver", "nvidia=" + mindriver,
                "--variant", variant, "--platform", "windows-x86_64", "--build-id", "%s+cuda%s" % (commit[:12], cu),
-               "--include", "strata-vision.exe", "--include", "strata_kq.dll"]
+               "--include", "strata-vision.exe", "--include", "strata_kq.dll", *shape_pkg]
         run(cmd, env)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
-    folder = out / ("%s-windows-x86_64-cuda-%s" % (version, variant))
+    # the package folder is named by package_engine.py (a shape package is strata-<shape>-...), so take what it made
+    made = [d for d in out.iterdir() if d.is_dir()] if out.exists() else []
+    if len(made) != 1:
+        fail("expected one package folder in %s, found %s" % (out, ", ".join(d.name for d in made) or "none"))
+    folder = made[0]
     run([sys.executable, str(PACKAGING / "package_engine.py"), "--verify", str(folder)], env)
     run([sys.executable, str(PACKAGING / "binary_deps.py"), str(folder)], env)
+    if shape:
+        shape_check(folder / "strata.exe", shape, env)
     print("built: %s" % folder)
     return 0
 
