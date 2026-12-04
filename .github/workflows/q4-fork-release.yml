@@ -294,7 +294,7 @@ jobs:
         run: |
           export SHAPE="${SHAPE}" VARIANT="${VARIANT}" CUDA_HOME="${CUDA_HOME}" OUT="$GITHUB_WORKSPACE/out-engine"
           if [ -n "${ARCHS}" ]; then export ARCHS="${ARCHS}"; fi
-          tools/packaging/build_cuda_linux.sh
+          bash tools/packaging/build_cuda_linux.sh
       - name: Pack and upload
         run: |
           pkg=$(find out-engine -mindepth 1 -maxdepth 1 -type d | head -1)
@@ -339,7 +339,7 @@ jobs:
         run: |
           export SHAPE="${SHAPE}" COMMIT="${COMMIT}" PKGVER="${PKGVER}" OUT="$GITHUB_WORKSPACE/out-engine-aarch64"
           if [ -n "${ARCHS}" ]; then export ARCHS="${ARCHS}"; fi
-          tools/packaging/build_cuda_linux_aarch64.sh
+          bash tools/packaging/build_cuda_linux_aarch64.sh
       - name: Pack and upload
         run: |
           pkg=$(find out-engine-aarch64 -mindepth 1 -maxdepth 1 -type d | head -1)
@@ -435,7 +435,7 @@ jobs:
         run: python3 tools/packaging/fork_identity.py --version "${{ needs.meta.outputs.ver }}"
       - name: Build the engine package
         run: |
-          OUT="$GITHUB_WORKSPACE/work-hip" SHAPE="${SHAPE}" VARIANT="${VARIANT}" HP="${HP}" CORE="${CORE}" LIBW="${LIBW}" PKGVER="${PKGVER}" COMMIT="${COMMIT}" JOBS="${JOBS}" tools/packaging/build_hip_linux.sh
+          OUT="$GITHUB_WORKSPACE/work-hip" SHAPE="${SHAPE}" VARIANT="${VARIANT}" HP="${HP}" CORE="${CORE}" LIBW="${LIBW}" PKGVER="${PKGVER}" COMMIT="${COMMIT}" JOBS="${JOBS}" bash tools/packaging/build_hip_linux.sh
       - name: Pack and upload
         run: |
           pkg=$(find work-hip -mindepth 1 -maxdepth 3 -type d -name '*hip*' | head -1)
@@ -479,7 +479,7 @@ jobs:
       - name: Build the engine package
         run: |
           export SHAPE="${SHAPE}" ONEAPI="${ONEAPI}" OUT="$GITHUB_WORKSPACE/out-engine-sycl"
-          tools/packaging/build_sycl_linux.sh
+          bash tools/packaging/build_sycl_linux.sh
       - name: Pack and upload
         run: |
           pkg=$(find out-engine-sycl -mindepth 1 -maxdepth 1 -type d | head -1)
@@ -528,7 +528,8 @@ jobs:
       - name: Smoke it
         shell: bash
         run: |
-          arch=$(ls terminal-out | head -1)
+          arch=$(ls terminal-out/*.tar.gz terminal-out/*.zip 2>/dev/null | head -1)
+          [ -n "$arch" ] || { echo "package_terminal.py produced no archive"; ls -la terminal-out; exit 1; }
           echo "archive: $arch"
           ${{ matrix.py }} tools/packaging/smoke_terminal.py "terminal-out/$arch"
       - uses: actions/upload-artifact@v4
