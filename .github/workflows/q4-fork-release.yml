@@ -303,6 +303,9 @@ jobs:
       - name: Build the engine package
         run: |
           export SHAPE="${SHAPE}" VARIANT="${VARIANT}" CUDA_HOME="${CUDA_HOME}" OUT="$GITHUB_WORKSPACE/out-engine"
+          # package_engine.py refuses a binary whose RUNPATH points at the build machine
+          # (/usr/local/cuda-13.0/...): a PC without that folder could not start it. Build it looking beside itself.
+          export STRATA_CMAKE_EXTRA='-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH=$ORIGIN'
           if [ -n "${ARCHS}" ]; then export ARCHS="${ARCHS}"; fi
           bash tools/packaging/build_cuda_linux.sh
       - name: Pack and upload
@@ -470,8 +473,16 @@ jobs:
           # "Could not find a package configuration file provided by hipblas" without them.
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates cmake ninja-build python3 python3-pip patchelf
           DEBIAN_FRONTEND=noninteractive apt-get install -y hip-dev hipblas-dev hipblaslt-dev rocblas-dev
-          find /opt/rocm -name 'hipblasConfig.cmake' | head -1
-          find /opt/rocm -name 'hipblasConfig.cmake' | grep -q . || { echo "hipblas-dev installed no hipblasConfig.cmake under /opt/rocm"; exit 1; }
+          # hipblasConfig.cmake is not necessarily under /opt/rocm on this image, so find it wherever the
+          # package put it and hand cmake the prefix it lives under. hip and hipblas are REQUIRED in
+          # engine/cmake/hip_backend.cmake; rocblas and hipblaslt are QUIET, so their absence is not fatal.
+          prefixes=""; missing=""
+          for pkg in hip hipblas hipblaslt rocblas; do
+            f=$(find /opt/rocm /usr -name "${pkg}Config.cmake" 2>/dev/null | head -1)
+            if [ -n "$f" ]; then echo "  ${pkg}: $f"; prefixes="${prefixes}:$(dirname "$(dirname "$f")")"; else missing="$missing $pkg"; fi
+          done
+          case " $missing " in *" hipblas "*|*" hip "*) echo "no hip/hipblas cmake config after installing the dev packages (missing:$missing)"; exit 1;; esac
+          echo "CMAKE_PREFIX_PATH=${prefixes#:}" >> "$GITHUB_ENV"
           /opt/rocm/llvm/bin/clang++ --version | head -1
       - uses: actions/checkout@v4
         with:
@@ -599,7 +610,7 @@ jobs:
         run: |
           # not `ls *.tar.gz *.zip | head`: ls exits 2 when one pattern matches nothing, and Actions runs bash with
           # -e -o pipefail, so the assignment itself aborted the step before smoke_terminal.py ever ran.
-          arch=$(find terminal-out -maxdepth 1 -type f \( -name "*.tar.gz" -o -name "*.zip" \ | sort | head -1)
+          arch=$(find terminal-out -maxdepth 1 -type f -name '*tar.gz' -print -o -name '*zip' -print | sort | head -1)
           [ -n "$arch" ] || { echo "package_terminal.py produced no archive"; ls -la terminal-out; exit 1; }
           echo "archive: $arch"
           ${{ matrix.py }} tools/packaging/smoke_terminal.py "$arch"
