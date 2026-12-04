@@ -3,6 +3,7 @@ rem The Windows CUDA picture reader for an engine package: strata-vision.exe bui
 rem
 rem   tools\packaging\build_vision_windows.bat cuda12 <stage folder>     CUDA 12.9: 60;61;70;75;80;86;120;89 (+ 89 PTX)  the Pascal / Volta package
 rem   tools\packaging\build_vision_windows.bat cuda13 <stage folder>     CUDA 13.0: 75;86;89;120 (+ 120 PTX)
+rem   tools\packaging\build_vision_windows.bat cuda135 <stage folder>    CUDA 13.5: the same cards; this branch only
 rem
 rem Why: the cuda12 and cuda13 packages used to share one strata-vision.exe, built before the Pascal code existed (unchanged since 0.1.44). On a
 rem Tesla P100 / GTX 10 card the engine ran and the reader stopped with "IM2COL failed / device kernel image is invalid" (#3669), and the
@@ -15,6 +16,7 @@ rem source is compiled and nothing is downloaded.
 rem
 rem Settings (all optional): VISION_BUILD_DIR  the build folder
 rem   VISION_ARCHS  override the architecture list (semicolons)      BUILD_JOBS  the number of compile jobs (default 4: the CUDA compiler uses RAM)
+rem   VISION_CMAKE_EXTRA  extra configure arguments, e.g. -DCMAKE_CUDA_FLAGS=-Xcompiler=/Zc:preprocessor (CUDA 13.5's CCCL needs it)
 rem
 rem It copies strata-vision.exe into <stage folder> and writes vision_archs into <stage folder>\BUILD.json. Nothing is uploaded.
 setlocal EnableDelayedExpansion
@@ -29,6 +31,10 @@ if /i "%VARIANT%"=="cuda12" (
 ) else if /i "%VARIANT%"=="cuda13" (
   set "ARCHS=75;86;89;120"
   if defined CUDA_PATH_V13_0 set "CUDA_PATH=%CUDA_PATH_V13_0%"
+) else if /i "%VARIANT%"=="cuda135" (
+  rem CUDA 13.5, this branch only: same cards as cuda13; VISION_ARCHS overrides both
+  set "ARCHS=75;86;89;120"
+  if defined CUDA_PATH_V13_5 set "CUDA_PATH=%CUDA_PATH_V13_5%"
 ) else goto usage
 if defined VISION_ARCHS set "ARCHS=%VISION_ARCHS%"
 if not defined CUDA_PATH (echo CUDA_PATH is not set: install the %VARIANT% toolkit & exit /b 1)
@@ -54,7 +60,7 @@ for %%A in (%ARCHS:;= %) do (
 cmake -G Ninja -S "%SRC%\terminal\tools\vision" -B "%VISION_BUILD_DIR%" -DCMAKE_BUILD_TYPE=Release %STRATA_SYM_CMAKE% ^
   -DSTRATA_VISION_CUDA=ON -DSTRATA_PORTABLE=ON ^
   "-DCMAKE_CUDA_ARCHITECTURES=!REAL!;!LAST!-virtual" -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl ^
-  "-DCMAKE_CUDA_COMPILER=%CUDA_PATH%/bin/nvcc.exe" "-DCUDAToolkit_ROOT=%CUDA_PATH%" || exit /b 1
+  "-DCMAKE_CUDA_COMPILER=%CUDA_PATH%/bin/nvcc.exe" "-DCUDAToolkit_ROOT=%CUDA_PATH%" %VISION_CMAKE_EXTRA% || exit /b 1
 cmake --build "%VISION_BUILD_DIR%" --target strata-vision -j %BUILD_JOBS% || exit /b 1
 copy /y "%VISION_BUILD_DIR%\bin\strata-vision.exe" "%STAGE%\strata-vision.exe" >nul || exit /b 1
 py -3 "%~dp0package_engine.py" --stamp-vision "%STAGE%" --vision-archs "%ARCHS%" || exit /b 1
@@ -62,5 +68,5 @@ echo built: %STAGE%\strata-vision.exe  (%VARIANT%, archs %ARCHS%)
 exit /b 0
 
 :usage
-echo usage: tools\packaging\build_vision_windows.bat cuda12^|cuda13 ^<stage folder with strata.exe^>
+echo usage: tools\packaging\build_vision_windows.bat cuda12^|cuda13^|cuda135 ^<stage folder with strata.exe^>
 exit /b 2
