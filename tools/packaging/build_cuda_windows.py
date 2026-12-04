@@ -2,6 +2,7 @@
 """Build the Windows NVIDIA engine package (the cuda13 and cuda12 engine zips of the release feed).
 
     py -3 packaging\\build_cuda_windows.py cuda13     CUDA 13.0: sm_75 / 86 / 89 / 120 machine code + compute_120 PTX
+    py -3 packaging\\build_cuda_windows.py cuda135    CUDA 13.5: sm_120 machine code + compute_120 PTX (added on this branch)
     py -3 packaging\\build_cuda_windows.py cuda12     CUDA 12.9: sm_60 / 61 / 70 / 75 / 80 / 86 / 89 + compute_89 PTX, -DSTRATA_EXPERIMENTAL_SM60=ON
 
 Run it on a Windows PC with Visual Studio 2022 Build Tools (C++ workload), CMake + Ninja, Python 3.10+ and the CUDA toolkit of the variant
@@ -36,6 +37,10 @@ PACKAGING = REPO / "tools" / "packaging"          # the scripts this one runs: b
 VARIANTS = {
     # variant: (CUDA version, archs, min driver, extra configure arguments)
     "cuda13": ("13.0", (75, 86, 89, 120), "580.65", []),
+    # cuda135: this branch only - CUDA 13.5 for a single Blackwell card. NVIDIA documents that CUDA 13.x
+    # applications run on drivers >=580 (minor version compatibility), so the cuda13 driver floor still
+    # describes what the package needs; an R620 driver is only required for the 13.5-only features.
+    "cuda135": ("13.5", (120,), "580.65", []),
     # cuda12: 120 before 89, so the PTX (for the last arch) stays compute_89 while a Blackwell card gets machine code (#5784)
     "cuda12": ("12.9", (60, 61, 70, 75, 80, 86, 120, 89), "576.02", ["-DSTRATA_EXPERIMENTAL_SM60=ON"]),
 }
