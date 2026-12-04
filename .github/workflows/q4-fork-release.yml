@@ -44,7 +44,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: q4-fork-release-${{ github.ref }}
+  group: q4-fork-release-${{ github.ref }}-${{ inputs.targets }}
   cancel-in-progress: false
 
 env:
@@ -468,12 +468,16 @@ jobs:
         include:
           - target: windows-x86_64
             os: windows-2022
+            py: python
           - target: linux-x86_64
             os: ubuntu-24.04
+            py: python3
           - target: linux-aarch64
             os: ubuntu-24.04-arm
+            py: python3
           - target: darwin-arm64
             os: macos-26
+            py: python3
     steps:
       - uses: actions/checkout@v4
         with:
@@ -481,13 +485,13 @@ jobs:
       - name: Build the Terminal archive
         shell: bash
         run: |
-          python tools/packaging/package_terminal.py --target ${{ matrix.target }} --version "${{ needs.meta.outputs.ver }}" --out terminal-out
+          ${{ matrix.py }} tools/packaging/package_terminal.py --target ${{ matrix.target }} --version "${{ needs.meta.outputs.ver }}" --out terminal-out
       - name: Smoke it
         shell: bash
         run: |
           arch=$(ls terminal-out | head -1)
           echo "archive: $arch"
-          python tools/packaging/smoke_terminal.py "terminal-out/$arch"
+          ${{ matrix.py }} tools/packaging/smoke_terminal.py "terminal-out/$arch"
       - uses: actions/upload-artifact@v4
         with:
           name: terminal-${{ matrix.target }}
@@ -497,7 +501,7 @@ jobs:
   # ------------------------------------------------------------- Release on the fork
   release:
     needs: [meta, windows-cuda, linux-cuda, linux-arm-cuda, macos-metal, linux-hip, linux-sycl, terminal]
-    if: always() && needs.meta.result == 'success'
+    if: always() && needs.meta.result == 'success' && contains(inputs.targets, 'release')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
