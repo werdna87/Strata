@@ -128,7 +128,7 @@ def main(argv: list[str]) -> int:
     if a.check:
         print(version)
         return 0
-    print(f"{a.cmake}: version {parse_upstream(stamp(a.cmake, version))}")
+    print(f"{a.cmake}: version {stamp(a.cmake, version)}")      # stamp returns the version it wrote, not the file text
     return 0
 
 

@@ -520,7 +520,7 @@ jobs:
           fetch-depth: 1
       - name: Fork version stamp (this checkout only; nothing is committed)
         shell: bash
-        run: python3 tools/packaging/fork_identity.py --version "${{ needs.meta.outputs.ver }}"
+        run: ${{ matrix.py }} tools/packaging/fork_identity.py --version "${{ needs.meta.outputs.ver }}"
       - name: Build the Terminal archive
         shell: bash
         run: |

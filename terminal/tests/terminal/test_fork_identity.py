@@ -9,6 +9,7 @@ covers the fork's choice.
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 import subprocess
@@ -16,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from contextlib import redirect_stdout
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -105,6 +107,37 @@ class VersionBand(unittest.TestCase):
             self.assertIn(f"project(strata VERSION {v} ", f.read_text(encoding="utf-8"))
             with self.assertRaises(SystemExit):
                 fork_identity.stamp(f, "0.1.73")
+
+    def test_the_command_the_ci_stamp_step_runs_succeeds_and_reports_the_version(self):
+        """`python tools/packaging/fork_identity.py --version V` is exactly what every CI job calls. It once stamped the
+        file and then exited 1 (it re-parsed the version it got back as if it were CMakeLists text), which failed every
+        platform job before the build started."""
+        with tempfile.TemporaryDirectory() as t:
+            f = Path(t) / "CMakeLists.txt"
+            f.write_text("cmake_minimum_required(VERSION 3.20)\nproject(strata VERSION 0.1.73 LANGUAGES CXX)\n", encoding="utf-8")
+            v = fork_identity.fork_version("0.1.73")
+            out = io.StringIO()
+            with redirect_stdout(out):
+                rc = fork_identity.main(["--cmake", str(f), "--version", v])
+            self.assertEqual(rc, 0, out.getvalue())
+            self.assertIn(v, out.getvalue())
+            self.assertEqual(fork_identity.parse_upstream(f.read_text(encoding="utf-8")), v)
+            check = io.StringIO()
+            with redirect_stdout(check):                                    # no --version: derived from the file and now
+                rc = fork_identity.main(["--cmake", str(f), "--check"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(fork_identity.is_fork_version(check.getvalue().strip()), check.getvalue())
+
+    def test_a_stamped_checkout_is_stamped_again_without_loosing_the_lineage(self):
+        with tempfile.TemporaryDirectory() as t:
+            f = Path(t) / "CMakeLists.txt"
+            v = fork_identity.fork_version("0.1.73")
+            f.write_text(f"project(strata VERSION {v} LANGUAGES CXX)\n", encoding="utf-8")
+            out = io.StringIO()
+            with redirect_stdout(out):
+                again = fork_identity.main(["--cmake", str(f), "--check"])
+            self.assertEqual(again, 0)
+            self.assertEqual(out.getvalue().strip().split(".")[1:3], ["1", "73"])   # still the 0.1.73 lineage
 
     def test_engine_package_marks_come_from_the_environment_and_survive_a_scripts_own(self):
         env = {fork_identity.ENV_FORK_ID: fork_identity.FORK_ID}
