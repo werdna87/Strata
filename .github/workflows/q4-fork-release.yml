@@ -252,12 +252,19 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          logs=$(find . -maxdepth 4 \( -name '*.log' -o -name 'CMakeConfigureLog.yaml' \) 2>/dev/null | head -24)
+          # the build scripts write their logs in the job's work folder; a plain `find . -name '*.log' | head`
+          # reaches the checked-in docs/bench-results logs first and prints those instead
+          logs=$(find . -maxdepth 4 -name '*.log' -not -path './docs/*' 2>/dev/null | head -16)
           for f in $logs; do
             echo "===== $f"
             tail -80 "$f"
           done
-          echo "===== build folders"; ls -d */ 2>/dev/null | head -20 || true
+          cfg=$(find . -maxdepth 4 -name 'CMakeConfigureLog.yaml' -not -path './docs/*' 2>/dev/null | head -3)
+          for f in $cfg; do
+            echo "===== $f"
+            tail -60 "$f"
+          done
+          echo "===== folders"; ls -d */ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         with:
           name: engine-windows-${{ matrix.variant }}
@@ -319,12 +326,19 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          logs=$(find . -maxdepth 4 \( -name '*.log' -o -name 'CMakeConfigureLog.yaml' \) 2>/dev/null | head -24)
+          # the build scripts write their logs in the job's work folder; a plain `find . -name '*.log' | head`
+          # reaches the checked-in docs/bench-results logs first and prints those instead
+          logs=$(find . -maxdepth 4 -name '*.log' -not -path './docs/*' 2>/dev/null | head -16)
           for f in $logs; do
             echo "===== $f"
             tail -80 "$f"
           done
-          echo "===== build folders"; ls -d */ 2>/dev/null | head -20 || true
+          cfg=$(find . -maxdepth 4 -name 'CMakeConfigureLog.yaml' -not -path './docs/*' 2>/dev/null | head -3)
+          for f in $cfg; do
+            echo "===== $f"
+            tail -60 "$f"
+          done
+          echo "===== folders"; ls -d */ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         with:
           name: engine-linux-x86_64-${{ matrix.variant }}
@@ -373,12 +387,19 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          logs=$(find . -maxdepth 4 \( -name '*.log' -o -name 'CMakeConfigureLog.yaml' \) 2>/dev/null | head -24)
+          # the build scripts write their logs in the job's work folder; a plain `find . -name '*.log' | head`
+          # reaches the checked-in docs/bench-results logs first and prints those instead
+          logs=$(find . -maxdepth 4 -name '*.log' -not -path './docs/*' 2>/dev/null | head -16)
           for f in $logs; do
             echo "===== $f"
             tail -80 "$f"
           done
-          echo "===== build folders"; ls -d */ 2>/dev/null | head -20 || true
+          cfg=$(find . -maxdepth 4 -name 'CMakeConfigureLog.yaml' -not -path './docs/*' 2>/dev/null | head -3)
+          for f in $cfg; do
+            echo "===== $f"
+            tail -60 "$f"
+          done
+          echo "===== folders"; ls -d */ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         with:
           name: engine-linux-aarch64-cuda13
@@ -428,12 +449,19 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          logs=$(find . -maxdepth 4 \( -name '*.log' -o -name 'CMakeConfigureLog.yaml' \) 2>/dev/null | head -24)
+          # the build scripts write their logs in the job's work folder; a plain `find . -name '*.log' | head`
+          # reaches the checked-in docs/bench-results logs first and prints those instead
+          logs=$(find . -maxdepth 4 -name '*.log' -not -path './docs/*' 2>/dev/null | head -16)
           for f in $logs; do
             echo "===== $f"
             tail -80 "$f"
           done
-          echo "===== build folders"; ls -d */ 2>/dev/null | head -20 || true
+          cfg=$(find . -maxdepth 4 -name 'CMakeConfigureLog.yaml' -not -path './docs/*' 2>/dev/null | head -3)
+          for f in $cfg; do
+            echo "===== $f"
+            tail -60 "$f"
+          done
+          echo "===== folders"; ls -d */ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         with:
           name: engine-macos-arm64-metal
@@ -508,12 +536,19 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          logs=$(find . -maxdepth 4 \( -name '*.log' -o -name 'CMakeConfigureLog.yaml' \) 2>/dev/null | head -24)
+          # the build scripts write their logs in the job's work folder; a plain `find . -name '*.log' | head`
+          # reaches the checked-in docs/bench-results logs first and prints those instead
+          logs=$(find . -maxdepth 4 -name '*.log' -not -path './docs/*' 2>/dev/null | head -16)
           for f in $logs; do
             echo "===== $f"
             tail -80 "$f"
           done
-          echo "===== build folders"; ls -d */ 2>/dev/null | head -20 || true
+          cfg=$(find . -maxdepth 4 -name 'CMakeConfigureLog.yaml' -not -path './docs/*' 2>/dev/null | head -3)
+          for f in $cfg; do
+            echo "===== $f"
+            tail -60 "$f"
+          done
+          echo "===== folders"; ls -d */ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         with:
           name: engine-linux-x86_64-hip-${{ matrix.variant }}
@@ -565,12 +600,19 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          logs=$(find . -maxdepth 4 \( -name '*.log' -o -name 'CMakeConfigureLog.yaml' \) 2>/dev/null | head -24)
+          # the build scripts write their logs in the job's work folder; a plain `find . -name '*.log' | head`
+          # reaches the checked-in docs/bench-results logs first and prints those instead
+          logs=$(find . -maxdepth 4 -name '*.log' -not -path './docs/*' 2>/dev/null | head -16)
           for f in $logs; do
             echo "===== $f"
             tail -80 "$f"
           done
-          echo "===== build folders"; ls -d */ 2>/dev/null | head -20 || true
+          cfg=$(find . -maxdepth 4 -name 'CMakeConfigureLog.yaml' -not -path './docs/*' 2>/dev/null | head -3)
+          for f in $cfg; do
+            echo "===== $f"
+            tail -60 "$f"
+          done
+          echo "===== folders"; ls -d */ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         with:
           name: engine-linux-x86_64-sycl
@@ -623,12 +665,19 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          logs=$(find . -maxdepth 4 \( -name '*.log' -o -name 'CMakeConfigureLog.yaml' \) 2>/dev/null | head -24)
+          # the build scripts write their logs in the job's work folder; a plain `find . -name '*.log' | head`
+          # reaches the checked-in docs/bench-results logs first and prints those instead
+          logs=$(find . -maxdepth 4 -name '*.log' -not -path './docs/*' 2>/dev/null | head -16)
           for f in $logs; do
             echo "===== $f"
             tail -80 "$f"
           done
-          echo "===== build folders"; ls -d */ 2>/dev/null | head -20 || true
+          cfg=$(find . -maxdepth 4 -name 'CMakeConfigureLog.yaml' -not -path './docs/*' 2>/dev/null | head -3)
+          for f in $cfg; do
+            echo "===== $f"
+            tail -60 "$f"
+          done
+          echo "===== folders"; ls -d */ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         with:
           name: terminal-${{ matrix.target }}
