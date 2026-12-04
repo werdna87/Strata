@@ -541,8 +541,11 @@ jobs:
           OUT="$GITHUB_WORKSPACE/work-hip" SHAPE="${SHAPE}" VARIANT="${VARIANT}" HP="${HP}" CORE="${CORE}" LIBW="${LIBW}" PKGVER="${PKGVER}" COMMIT="${COMMIT}" JOBS="${JOBS}" bash tools/packaging/build_hip_linux.sh
       - name: Pack and upload
         run: |
-          pkg=$(find work-hip -mindepth 1 -maxdepth 3 -type d -name '*hip*' | head -1)
-          [ -n "$pkg" ] || { echo "no hip package folder under work-hip"; find work-hip -maxdepth 3 | head -30; exit 1; }
+          # the package folder is the one package_engine.py wrote (work-hip/components/engine/<name>); a search for a
+          # directory *named* '*hip*' hits build internals such as work-hip/b/CMakeFiles/hip_native_qsa_score.dir
+          pkg=$(find work-hip/components/engine -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | head -1)
+          [ -n "$pkg" ] || { echo "no engine package under work-hip/components/engine"; find work-hip -maxdepth 3 -type d 2>/dev/null | head -40; exit 1; }
+          [ -f "$pkg/engine-component.json" ] || { echo "$pkg has no engine-component.json — packaging did not finish"; exit 1; }
           cat "$pkg/BUILD.json"
           tar czf "engine-$(basename "$pkg").tar.gz" -C "$pkg" .
       - name: Dump build logs (on failure)
