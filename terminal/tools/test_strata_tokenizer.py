@@ -419,13 +419,26 @@ class PreTokenizerType(unittest.TestCase):
         self.assertEqual(q2, ["a", "\u0301-"])
 
     def test_unknown_types_are_refused_with_the_name(self):
-        for p in ("qwen3", "qwen4", "default", "gpt2", "llama-bpe", "joyai-llm", "Qwen35", " qwen35"):
+        # "qwen4" is not in this list: this fork accepts it (see test_qwen4_is_the_qwen35_rule), because
+        # Unsloth's Qwen4-35B-A3B GGUFs announce tokenizer.ggml.pre = "qwen4" and would otherwise refuse to load.
+        for p in ("qwen3", "qwen4x", "default", "gpt2", "llama-bpe", "joyai-llm", "Qwen35", " qwen35"):
             with self.subTest(p):
                 self.assertIsNone(ST.pre_tokenizer_kind(p))
                 with self.assertRaises(ST.UnknownPreTokenizer) as cm:
                     ST.Tokenizer([chr(i) for i in range(4)], [], None, p)
                 self.assertIn(repr(p), str(cm.exception))
                 self.assertIsInstance(cm.exception, ValueError)       # callers that catch ValueError keep working
+
+    def test_qwen4_is_the_qwen35_rule_with_ignore_merges(self):
+        # llama.cpp (src/llama-vocab.cpp) maps tokenizer_pre == "qwen4" onto LLAMA_VOCAB_PRE_TYPE_QWEN35 and sets
+        # ignore_merges, so a Qwen4 GGUF must split exactly like qwen35 and must not merge.
+        self.assertEqual(ST.pre_tokenizer_kind("qwen4"), "qwen35")
+        toks = ["a", "b", "ab", "a\u0301", "\u0301-"]
+        text = "a\u0301-"
+        self.assertEqual(ST.Tokenizer(toks, [], None, "qwen4")._split(text),
+                         ST.Tokenizer(toks, [], None, "qwen35")._split(text))
+        self.assertTrue(ST.Tokenizer(toks, [], None, "qwen4").ignore_merges)
+        self.assertFalse(ST.Tokenizer(toks, [], None, "qwen35").ignore_merges)
 
     def test_from_gguf_refuses_an_unknown_type(self):
         import tempfile
@@ -434,7 +447,7 @@ class PreTokenizerType(unittest.TestCase):
         from gguf_writer import GGUFWriter
         w = GGUFWriter()
         w.add("tokenizer.ggml.model", "gpt2")
-        w.add("tokenizer.ggml.pre", "qwen4")
+        w.add("tokenizer.ggml.pre", "qwen3")
         w.add("tokenizer.ggml.tokens", ["a", "b"], "array:string")
         w.add("tokenizer.ggml.merges", ["a b"], "array:string")
         with tempfile.TemporaryDirectory() as d:

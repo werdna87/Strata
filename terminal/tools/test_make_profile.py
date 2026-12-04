@@ -62,6 +62,32 @@ class Shape(unittest.TestCase):
             finally:
                 sys.argv = old
 
+    def test_a_pack_without_explicit_flags_runs(self):
+        # regression: `--n-layer` is optional since the shape comes from the pack, but the positive-value guard
+        # compared None to 0 and raised TypeError, so the ordinary `--pack` invocation never reached the shape check.
+        with tempfile.TemporaryDirectory() as d:
+            pack = Path(d)
+            (pack / "native_experts.txt").write_text(
+                "# strata native experts v3: (n_expert 8, total 1)\n0 12 12 0 1024 0 0 0\n")
+            out = Path(d) / "o.bin"
+            old, sys.argv = sys.argv, ["make_profile.py", "--pack", str(pack), "--no-base", "--out", str(out)]
+            try:
+                MP.main()
+            finally:
+                sys.argv = old
+            self.assertEqual(MP.read_profile(out, 1, 8), [(0, e) for e in range(8)])
+
+    def test_a_zero_layer_flag_is_still_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "o.bin"
+            old, sys.argv = sys.argv, ["make_profile.py", "--n-layer", "0", "--no-base", "--out", str(out)]
+            try:
+                with self.assertRaises(SystemExit):
+                    MP.main()
+            finally:
+                sys.argv = old
+            self.assertFalse(out.exists())
+
 
 class RankProfile(unittest.TestCase):
     def test_a_complete_base_hides_the_trace(self):

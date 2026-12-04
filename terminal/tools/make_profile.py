@@ -150,9 +150,12 @@ def main():
                          "base that already ranks every pair, where --base alone cannot change the order")
     ap.add_argument("--out", default=str(ROOT / "data" / "expert-profile.bin"))
     a = ap.parse_args()
-    if a.n_layer <= 0:
+    # --n-layer is optional now that the shape comes from the pack, so the guard has to tolerate None:
+    # comparing None to 0 raised TypeError and every `--pack`-only invocation died before reaching the check below.
+    if a.n_layer is not None and a.n_layer <= 0:
         ap.error("--n-layer must be positive")
-    N_LAYER = a.n_layer
+    if a.n_layer:
+        N_LAYER = a.n_layer
 
     pack_layers, pack_experts = shape_from_pack(a.pack) if a.pack else (None, None)
     n_layer = a.n_layer or pack_layers or DEFAULT_LAYERS
