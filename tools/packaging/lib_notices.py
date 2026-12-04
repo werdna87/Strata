@@ -42,6 +42,12 @@ RULES: list[tuple[tuple[str, ...], tuple[str, ...]]] = [
     (("libatomic*",), ("libatomic.txt",)),
     (("libgomp*",), ("libgomp.txt",)),
     (("libz.so*",), ("libz.txt",)),
+    # the AMD ROCm runtime's own distro dependencies, bundled by build_hip_linux.sh's --bundle-system on this fork:
+    # libhsa-runtime64.so.1 needs libelf/libnuma and libamd_comgr.so.3 needs libzstd, and none of them is a base
+    # system library, so packaging would refuse to ship them without their licence text.
+    (("libelf*",), ("libelf.txt",)),
+    (("libnuma*",), ("libnuma.txt",)),
+    (("libzstd*", "zstd*.dll"), ("libzstd.txt",)),
 ]
 LIB_PATTERNS = ("*.so", "*.so.*", "*.dll", "*.dylib")
 #: A program that links the NVIDIA CUDA runtime or cuBLAS STATICALLY (the default of CUDA 13: no cudart DLL / .so is bundled) carries NVIDIA code all the same and needs the NVIDIA
