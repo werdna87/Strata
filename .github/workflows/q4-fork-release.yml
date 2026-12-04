@@ -814,9 +814,14 @@ jobs:
           with the key committed in terminal/strata_control/update_keys.json - no environment variable.
           The desktop app's own self-updater is NOT repointed here: its installer is not built by this pipeline, and no
           signing key for it exists on the fork."
-          args=(--tag "$TAG" --target "$GITHUB_REF_NAME" --title "$VER — werdna87/q4 fork build")
-          if [ "$DRAFT" = "true" ]; then args+=(--draft); fi
-          gh release create "${args[@]}" --notes "$notes"
-          gh release upload "$TAG" $assets $extra --cnew
+          # gh takes the tag POSITIONALLY: `gh release create <tag> [files...]`. `--tag` is not a flag — gh answered
+          # "unknown flag: --tag" with its usage text and exit 1 (checked against the usage line in the job log, since
+          # gh is not installed on this box). Assets ride in the create call, so one API call publishes everything.
+          flags=()
+          if [ "$DRAFT" = "true" ]; then flags+=(--draft); fi      # an `if`, not `&&`: the step runs under bash -e
+          gh release create "$TAG" $assets $extra \
+            --target "$GITHUB_REF_NAME" \
+            --title "$VER — werdna87/q4 fork build" \
+            --notes "$notes" "${flags[@]}"
           gh release view "$TAG" --json url,isDraft,assets --jq '{url, isDraft, assets: [.assets[].name]}'
 
