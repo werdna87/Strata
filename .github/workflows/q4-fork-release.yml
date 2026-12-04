@@ -795,6 +795,9 @@ jobs:
           assets=$(find feed -maxdepth 2 -type f ! -name '*.entry.json' | sort)
           extra=$(find dist -maxdepth 1 -type f -name "strata-terminal-*" | sort || true)
           [ -n "$assets" ] || { echo "no feed was built"; exit 1; }
+          # NOTE: no backticks anywhere in this string — a `quoted word` inside a double-quoted assignment is a command
+          # substitution, which made this step die with "strata: command not found" (exit 127). A heredoc is not an
+          # option either: its body cannot be unindented inside a YAML block scalar.
           notes="Strata **werdna87/q4** fork build $VER (engine version band 9.x: this fork, not upstream Strata).
           Built by Actions run $RUN from commit $SHORT, geometry $GEOMETRY, on GitHub-hosted runners with NVIDIA redistributable CUDA.
 
@@ -807,7 +810,7 @@ jobs:
 
               curl -fsSL https://github.com/werdna87/Strata/releases/latest/download/install.sh -o install.sh && STRATA_INSTALL_TEST_TRUST=1 sh install.sh
 
-          Afterwards `strata update` reads this fork's feed by default (terminal/strata_cli/update_cmd.py) and verifies it
+          Afterwards 'strata update' reads this fork's feed by default (terminal/strata_cli/update_cmd.py) and verifies it
           with the key committed in terminal/strata_control/update_keys.json - no environment variable.
           The desktop app's own self-updater is NOT repointed here: its installer is not built by this pipeline, and no
           signing key for it exists on the fork."
