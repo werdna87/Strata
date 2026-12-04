@@ -4,6 +4,8 @@
 # builds the Mac Qwen package from the tag itself.
 #
 #   bash tools/packaging/mac/build_engine.sh --version 0.1.59 [--work DIR] [--build-id ID] [--jobs N] [--stages "engine vision pkg"]
+#   SHAPE=q4_lite bash tools/packaging/mac/build_engine.sh --version ...   # the engine of a model shape (tools/packaging/shape_build.sh)
+#   STRATA_CMAKE_EXTRA="-DSTRATA_GEOMETRY_FILE=/abs/geometry.hpp"          # more configure arguments for the engine build
 #
 # Run it in the source tree (a git checkout, or a `git archive` with BUILD_ID beside the sources) on the Mac, under the machine's lock. Stages (default all):
 #   engine   cmake + ninja: the `strata` target of engine/metal/            vision   tools/packaging/build_vision_mac.sh: strata-vision (Metal GPU reader, CPU fallback)
@@ -52,6 +54,7 @@ PKG="$OUT/$VERSION-macos-arm64-metal"
 mkdir -p "$WORK"
 cd "$ROOT"
 . "$ROOT/tools/packaging/symbols_build.sh"   # sym_cmake, symbols_keep (owner decision 2026-11-25: a dSYM per binary, kept outside the package)
+. "$ROOT/tools/packaging/shape_build.sh"; shape_setup "$ROOT"   # SHAPE=<geometry>: the engine of a model shape, packaged as strata-<shape>
 export STRATA_COMMIT=${STRATA_COMMIT:-$BUILD_ID}
 export CMAKE_BUILD_PARALLEL_LEVEL=$JOBS
 
@@ -60,7 +63,7 @@ if has engine; then
   rm -rf "$BUILD"
   # shellcheck disable=SC2086
   nice -n 19 "$CMAKE" -S engine/metal -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MAKE_PROGRAM="$NINJA" -DMETAL_CPP_DIR="$METAL_CPP_DIR" \
-      -DSTRATA_BUILD_ID="$BUILD_ID" $sym_cmake > "$WORK/metal-cfg.log" 2>&1 || { tail -30 "$WORK/metal-cfg.log"; exit 1; }
+      -DSTRATA_BUILD_ID="$BUILD_ID" ${STRATA_CMAKE_EXTRA:-} $shape_cmake $sym_cmake > "$WORK/metal-cfg.log" 2>&1 || { tail -30 "$WORK/metal-cfg.log"; exit 1; }
   nice -n 19 "$NINJA" -j"$JOBS" -C "$BUILD" strata > "$WORK/metal-build.log" 2>&1 || { tail -30 "$WORK/metal-build.log"; exit 1; }
   tail -3 "$WORK/metal-build.log"
 fi
@@ -78,7 +81,7 @@ if has pkg; then
   [ -f "$QUANT" ] && grep -q "^#ifndef GGML_COMMON_DECL$" "$QUANT" || { echo "$QUANT is missing or is not the header text"; exit 1; }
   rm -rf "$STAGE"; mkdir -p "$STAGE/metal/kernels" "$STAGE/metal/engine-msl" "$STAGE/metal/data"
   cp "$BUILD/strata" "$STAGE/"
-  symbols_keep macho "$ROOT" "strata-engine-$VERSION-macos-arm64-metal" "$STAGE/strata"   # dsymutil reads the object files of $BUILD; then strip -S
+  symbols_keep macho "$ROOT" "$(if [ -n "${SHAPE:-}" ]; then echo "strata-$(echo "$SHAPE" | tr _ -)"; else echo strata-engine; fi)-$VERSION-macos-arm64-metal" "$STAGE/strata"   # dsymutil reads the object files of $BUILD; then strip -S
   cp "$WORK/vision-out/strata-vision" "$STAGE/"                 # BEFORE package_engine.py: it takes strata-vision from --src
   cp engine/metal/kernels/*.metal "$STAGE/metal/kernels/"
   cp engine/metal/src/engine/msl/*.metal "$STAGE/metal/engine-msl/"
@@ -87,7 +90,9 @@ if has pkg; then
   cp terminal/data/expert-profile.bin terminal/data/draft_vocab.bin "$STAGE/metal/data/"
   echo '{"version": "'"$VERSION"'", "source": "tools/packaging/mac/build_engine.sh '"$BUILD_ID"'", "backend": "metal", "kernels": "compiled at start from engine/metal/ beside the binary", "portable": true, "vision": "metal"}' > "$STAGE/BUILD.json"
   rm -rf "$OUT"; mkdir -p "$OUT"
-  python3 tools/packaging/package_engine.py --src "$STAGE" --backend metal --version "$VERSION" --out "$OUT" --arch apple-gpu --build-id "$BUILD_ID+metal" --platform macos-arm64 --tree
+  python3 tools/packaging/package_engine.py --src "$STAGE" --backend metal --version "$VERSION" --out "$OUT" --arch apple-gpu --build-id "$BUILD_ID+metal" --platform macos-arm64 --tree $shape_pkg
+  PKG=$(find "$OUT" -mindepth 1 -maxdepth 1 -type d | head -1)     # a shape package is named strata-<shape>-...
+  [ -n "$PKG" ] || { echo "package_engine.py wrote no folder into $OUT"; exit 1; }
   python3 tools/packaging/package_engine.py --verify "$PKG"
   python3 tools/packaging/binary_deps.py "$PKG"
   python3 tools/packaging/binary_deps.py --mac-min-os "$PKG"            # #4634: strata and strata-vision start on the app's minimum macOS
@@ -97,5 +102,6 @@ if has pkg; then
     cmp "$PKG/metal/$n" "$QUANT" || { echo "metal/$n in the package is not the header text"; exit 1; }
   done
   "$PKG/strata" --version
+  if [ -n "${SHAPE:-}" ]; then shape_check "$PKG/strata"; fi
   echo "== done: $PKG (unsigned)"
 fi
