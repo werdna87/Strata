@@ -821,7 +821,10 @@ jobs:
           # the Terminal artifact holds the archive *and* its .manifest.json, so a bare
           # `dist/strata-terminal-*` glob hands tarfile a JSON file ("not a gzip file") — pick archives by extension
           n=0
-          while IFS= read -r t; do args+=(--terminal "$t"); n=$((n+1)); done < <(find dist -maxdepth 2 -type f -name 'strata-terminal-*.tar.gz' | sort)
+          # both extensions: the Windows Terminal archive is a .zip, and pack_control needs it — the `*.tar.gz`-only
+          # glob left no windows-x86_64 control entry, so install-manifest.txt had no Windows row and
+          # `irm install.ps1 | iex` had nothing to download on a Windows machine
+          while IFS= read -r t; do args+=(--terminal "$t"); n=$((n+1)); done < <(find dist -maxdepth 2 -type f \( -name 'strata-terminal-*.tar.gz' -o -name 'strata-terminal-*.zip' \) | sort)
           echo "terminal archives in the feed: $n"
           python3 tools/packaging/make_local_feed.py "${args[@]}"
           echo "--- feed ---"
