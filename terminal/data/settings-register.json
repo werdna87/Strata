@@ -4720,6 +4720,28 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_CUDA_ROUTER_OLD",
+   "backends": ["cuda"],
+   "reads": [
+    {"file": "engine/src/kernels/cuda/router_top10.cu", "line": 430, "backend": "cuda", "fn": "getenv"},
+    {"file": "engine/src/core/verify.cpp", "line": 2666, "backend": "cuda", "fn": "getenv"}
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "status": "rollback",
+   "owner": "kernels/cuda",
+   "note": "Restores the previous verify routing dispatch and portable CUDA top-k.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_CVEC_FUSE",
    "backends": [
     "cuda-hip",
@@ -14104,6 +14126,39 @@
    "status": "opt-in",
    "owner": "kernels/cuda",
    "note": "opt-in BF16 tensor-core Q8 hidden-combine kernel in engine/src/kernels/cuda/fused_gr.cu:3948",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_HC_Q8_FAST",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/fused_gr.cu",
+     "line": 3964,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": "0",
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "",
+   "first_date": "",
+   "since": "",
+   "last_commit": "",
+   "last_date": "",
+   "status": "default",
+   "owner": "kernels/cuda",
+   "note": "Q8 HC fast-down rows per warp: 1, 2 or 4. Unset or 0 uses 2 for q4_lite CUDA and 4 elsewhere; unsupported values use 4.",
    "retire_after": "",
    "retired_in": ""
   },
@@ -41507,6 +41562,27 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_MMVF_ROWS1_256",
+   "backends": ["cuda"],
+   "reads": [
+    {"file": "engine/src/kernels/cuda/native_bf16.cu", "line": 317, "backend": "cuda", "fn": "getenv"}
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "status": "opt-in",
+   "owner": "kernels/cuda",
+   "note": "Use one output row per block for CUDA BF16 multi-row projection with input width 2048 and 256 output rows.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_MMVQ_A2",
    "backends": [
     "sycl"
@@ -48451,6 +48527,39 @@
    "status": "opt-in",
    "owner": "prefill",
    "note": "MXFP8 weight cache slab size in MiB (active with STRATA_PF_MXFP8=1) in engine/src/prefill/gemm_mxfp8.cuh:289",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_PF_MXFP8_MIN_N",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/prefill/gemm_mxfp8.cuh",
+     "line": 443,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "",
+   "first_date": "",
+   "since": "",
+   "last_commit": "",
+   "last_date": "",
+   "status": "research",
+   "owner": "prefill",
+   "note": "Minimum output width for opt-in MXFP8 dense prefill; 256 on the 2048/4/256 geometry, 1024 otherwise.",
    "retire_after": "",
    "retired_in": ""
   },
