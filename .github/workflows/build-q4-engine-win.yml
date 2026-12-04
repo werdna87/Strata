@@ -44,6 +44,10 @@ on:
         description: "Compile jobs (nvcc uses several GB of RAM per job)"
         required: false
         default: "4"
+      extra_cmake:
+        description: "Extra configure arguments (space separated)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -59,6 +63,7 @@ env:
   CUDA_VERSION: ${{ inputs.cuda_version }}
   EXTRA_COMPONENTS: ${{ inputs.extra_components }}
   BUILD_JOBS: ${{ inputs.build_jobs }}
+  EXTRA_CMAKE: ${{ inputs.extra_cmake }}
   STRATA_KEEP_SYMBOLS: "0"
   REDIST_BASE: "https://developer.download.nvidia.com/compute/cuda/redist"
 
@@ -213,7 +218,9 @@ jobs:
         run: |
           call "%VCVARS%" >nul
           if errorlevel 1 (echo vcvars64 failed & exit /b 1)
-          set "STRATA_CMAKE_EXTRA=-DSTRATA_GEOMETRY=%GEOMETRY%"
+          rem CUDA 13.5's CCCL 3.5 hard-errors unless cl uses the standard-conforming
+          rem preprocessor; host flags reach cl through nvcc's -Xcompiler.
+          set "STRATA_CMAKE_EXTRA=-DSTRATA_GEOMETRY=%GEOMETRY% %EXTRA_CMAKE%"
           echo configure extra: %STRATA_CMAKE_EXTRA%
           python tools\packaging\build_cuda_windows.py %VARIANT%
           if errorlevel 1 (echo build_cuda_windows.py failed & exit /b 1)
