@@ -257,7 +257,7 @@ jobs:
             echo "===== $f"
             tail -80 "$f"
           done
-          echo "===== build folders"; ls -d */ 2>/dev/null | head -20
+          echo "===== build folders"; ls -d */ 2>/dev/null | head -20 || true
       - uses: actions/upload-artifact@v4
         with:
           name: engine-windows-${{ matrix.variant }}
@@ -321,7 +321,7 @@ jobs:
             echo "===== $f"
             tail -80 "$f"
           done
-          echo "===== build folders"; ls -d */ 2>/dev/null | head -20
+          echo "===== build folders"; ls -d */ 2>/dev/null | head -20 || true
       - uses: actions/upload-artifact@v4
         with:
           name: engine-linux-x86_64-${{ matrix.variant }}
@@ -375,7 +375,7 @@ jobs:
             echo "===== $f"
             tail -80 "$f"
           done
-          echo "===== build folders"; ls -d */ 2>/dev/null | head -20
+          echo "===== build folders"; ls -d */ 2>/dev/null | head -20 || true
       - uses: actions/upload-artifact@v4
         with:
           name: engine-linux-aarch64-cuda13
@@ -430,7 +430,7 @@ jobs:
             echo "===== $f"
             tail -80 "$f"
           done
-          echo "===== build folders"; ls -d */ 2>/dev/null | head -20
+          echo "===== build folders"; ls -d */ 2>/dev/null | head -20 || true
       - uses: actions/upload-artifact@v4
         with:
           name: engine-macos-arm64-metal
@@ -465,7 +465,13 @@ jobs:
         run: |
           df -h / | tail -1
           apt-get update
+          # rocm/dev-ubuntu-24.04 ships the compiler but not the BLAS development packages, and
+          # engine/cmake/hip_backend.cmake does find_package(hipblas CONFIG REQUIRED) — configure died with
+          # "Could not find a package configuration file provided by hipblas" without them.
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates cmake ninja-build python3 python3-pip patchelf
+          DEBIAN_FRONTEND=noninteractive apt-get install -y hip-dev hipblas-dev hipblaslt-dev rocblas-dev
+          find /opt/rocm -name 'hipblasConfig.cmake' | head -1
+          find /opt/rocm -name 'hipblasConfig.cmake' | grep -q . || { echo "hipblas-dev installed no hipblasConfig.cmake under /opt/rocm"; exit 1; }
           /opt/rocm/llvm/bin/clang++ --version | head -1
       - uses: actions/checkout@v4
         with:
@@ -491,7 +497,7 @@ jobs:
             echo "===== $f"
             tail -80 "$f"
           done
-          echo "===== build folders"; ls -d */ 2>/dev/null | head -20
+          echo "===== build folders"; ls -d */ 2>/dev/null | head -20 || true
       - uses: actions/upload-artifact@v4
         with:
           name: engine-linux-x86_64-hip-${{ matrix.variant }}
@@ -501,7 +507,10 @@ jobs:
   # ------------------------------------------------------------- Linux Intel SYCL
   linux-sycl:
     needs: meta
-    if: inputs.targets == 'all' || contains(inputs.targets, 'linux-sycl')
+    # Not compiled for a model shape yet: the translated kernels assume the Flash-Next geometry
+    # (engine/sycl/src/kernels/cuda/qsa_decode_attn.dp.cpp: static_assert(HD == 256 && G == 12 && THREADS == 256)),
+    # so a q4_lite build stops on that assert. Re-enable it once those kernels are geometry-aware.
+    if: (inputs.targets == 'all' || contains(inputs.targets, 'linux-sycl')) && inputs.geometry == 'flash_next'
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     container:
@@ -545,7 +554,7 @@ jobs:
             echo "===== $f"
             tail -80 "$f"
           done
-          echo "===== build folders"; ls -d */ 2>/dev/null | head -20
+          echo "===== build folders"; ls -d */ 2>/dev/null | head -20 || true
       - uses: actions/upload-artifact@v4
         with:
           name: engine-linux-x86_64-sycl
@@ -588,7 +597,9 @@ jobs:
       - name: Smoke it
         shell: bash
         run: |
-          arch=$(ls terminal-out/*.tar.gz terminal-out/*.zip 2>/dev/null | head -1)
+          # not `ls *.tar.gz *.zip | head`: ls exits 2 when one pattern matches nothing, and Actions runs bash with
+          # -e -o pipefail, so the assignment itself aborted the step before smoke_terminal.py ever ran.
+          arch=$(find terminal-out -maxdepth 1 -type f \( -name "*.tar.gz" -o -name "*.zip" \ | sort | head -1)
           [ -n "$arch" ] || { echo "package_terminal.py produced no archive"; ls -la terminal-out; exit 1; }
           echo "archive: $arch"
           ${{ matrix.py }} tools/packaging/smoke_terminal.py "$arch"
@@ -601,7 +612,7 @@ jobs:
             echo "===== $f"
             tail -80 "$f"
           done
-          echo "===== build folders"; ls -d */ 2>/dev/null | head -20
+          echo "===== build folders"; ls -d */ 2>/dev/null | head -20 || true
       - uses: actions/upload-artifact@v4
         with:
           name: terminal-${{ matrix.target }}
@@ -691,7 +702,7 @@ jobs:
           RUN: ${{ github.run_number }}
         run: |
           assets=$(find feed -maxdepth 2 -type f ! -name '*.entry.json' | sort)
-          extra=$(ls dist/strata-terminal-* 2>/dev/null || true)
+          extra=$(find dist -maxdepth 1 -type f -name "strata-terminal-*" | sort || true)
           [ -n "$assets" ] || { echo "no feed was built"; exit 1; }
           notes="Strata **werdna87/q4** fork build $VER (engine version band 9.x: this fork, not upstream Strata).
           Built by Actions run $RUN from commit $SHORT, geometry $GEOMETRY, on GitHub-hosted runners with NVIDIA redistributable CUDA.
