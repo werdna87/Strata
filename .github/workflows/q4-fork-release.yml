@@ -1,0 +1,524 @@
+name: q4 fork release (multi-platform)
+
+# Personal pipeline, not part of the project's CI. Everything stays on werdna87/Strata: no PR, no upstream push.
+#
+# Builds the q4_lite (Qwen4-35B-A3B) engine package for every platform a GitHub runner can compile for, plus the
+# self-contained Terminal archive, and publishes them as a Release on this fork.
+#
+#   targets      comma-separated job groups: windows-cuda, linux-cuda, linux-arm-cuda, macos-metal, linux-hip,
+#                linux-sycl, terminal  ("all" runs every group; the Release job always runs and ships what succeeded)
+#   geometry     the compiled model shape (SHAPE=...), packaged with package_engine.py --shape
+#   archs        override the architecture list where a script takes ARCHS (empty = that script's release default)
+#   tag          the Release tag (empty = q4-<engine version>.<run number>)
+#   draft        true|false
+#
+# Recipes are Strata's own packaging scripts, so a package here carries the same engine-component.json manifest as a
+# release package (tools/packaging/ENGINE-COMPONENT.md). Nothing is signed: feed_tool.py and mac/sign-and-notarize.sh
+# need keys this fork does not hold.
+
+on:
+  workflow_dispatch:
+    inputs:
+      geometry:
+        description: "Compiled geometry (SHAPE=...)"
+        required: false
+        default: "q4_lite"
+      targets:
+        description: "Comma-separated job groups, or all"
+        required: false
+        default: "windows-cuda,linux-cuda,macos-metal"
+      archs:
+        description: "Architecture list override (empty = the script's default)"
+        required: false
+        default: ""
+      tag:
+        description: "Release tag (empty = q4-<version>.<run>)"
+        required: false
+        default: ""
+      draft:
+        description: "true keeps the Release a draft"
+        required: false
+        default: "true"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: q4-fork-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GEOMETRY: ${{ inputs.geometry }}
+  ARCHS: ${{ inputs.archs }}
+  REDIST_BASE: "https://developer.download.nvidia.com/compute/cuda/redist"
+
+jobs:
+  meta:
+    runs-on: ubuntu-24.04
+    outputs:
+      ver: ${{ steps.read.outputs.ver }}
+      commit: ${{ steps.read.outputs.commit }}
+      short: ${{ steps.read.outputs.short }}
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: read
+        run: |
+          ver=$(sed -n 's/^[[:space:]]*project([^)]*VERSION[[:space:]]*\([0-9][0-9.]*\).*/\1/p' engine/CMakeLists.txt | head -1)
+          [ -n "$ver" ] || { echo "no project VERSION in engine/CMakeLists.txt"; exit 1; }
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "short=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+      - id: tag
+        run: |
+          t="${{ inputs.tag }}"
+          [ -z "$t" ] && t="q4-${{ steps.read.outputs.ver }}.${{ github.run_number }}"
+          echo "tag=$t" >> "$GITHUB_OUTPUT"
+
+  # ------------------------------------------------------------- Windows CUDA (cuda13 + cuda135)
+  windows-cuda:
+    needs: meta
+    if: inputs.targets == 'all' || contains(inputs.targets, 'windows-cuda')
+    runs-on: windows-2022
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: cuda13
+            cuda_version: "13.0.2"
+            extra_cmake: ""
+          - variant: cuda135
+            cuda_version: "13.5.0"
+            extra_cmake: "-DCMAKE_CUDA_FLAGS=-Xcompiler=/Zc:preprocessor"
+    env:
+      VARIANT: ${{ matrix.variant }}
+      CUDA_VERSION: ${{ matrix.cuda_version }}
+      EXTRA_CMAKE: ${{ matrix.extra_cmake }}
+      SHAPE: ${{ inputs.geometry }}
+      BUILD_JOBS: "4"
+      STRATA_KEEP_SYMBOLS: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Show toolchain and locate vcvars64
+        shell: pwsh
+        run: |
+          cmake --version | Select-Object -First 1
+          ninja --version
+          python --version
+          $vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
+          $cands = @()
+          if (Test-Path $vswhere) { $cands += (& $vswhere -latest -property installationPath) }
+          $cands += "$env:ProgramFiles\Microsoft Visual Studio\2022\BuildTools"
+          $cands += "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools"
+          $vcvars = ""
+          $vsroot = ""
+          foreach ($c in $cands) {
+            if (-not $c) { continue }
+            $p = Join-Path $c "VC\Auxiliary\Build\vcvars64.bat"
+            if (Test-Path $p) { $vcvars = $p; $vsroot = $c; break }
+          }
+          if (-not $vcvars) { throw "no vcvars64.bat under: $($cands -join ' | ')" }
+          $cl = Get-ChildItem (Join-Path $vsroot "VC\Tools\MSVC\*\bin\Hostx64\x64\cl.exe") -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $cl) { throw "no cl.exe under $vsroot" }
+          "vcvars64: $vcvars"
+          "cl.exe:   $($cl.FullName)"
+          "VCVARS=$vcvars" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii
+          Get-PSDrive C | ForEach-Object { "disk free on C: $([math]::Round($_.Free/1GB,1)) GB" }
+
+      - name: Assemble CUDA toolkit from redist ZIPs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $root = Join-Path $env:RUNNER_TEMP "cuda"
+          $dl   = Join-Path $env:RUNNER_TEMP "cuda-zips"
+          New-Item -ItemType Directory -Force -Path $root, $dl | Out-Null
+          $idx = Join-Path $dl "redistrib.json"
+          $idxUrl = "$env:REDIST_BASE/redistrib_$env:CUDA_VERSION.json"
+          curl.exe -sSL --retry 3 -o $idx $idxUrl
+          if (-not (Test-Path $idx)) { throw "redist index download failed: $idxUrl" }
+          $j = Get-Content $idx -Raw | ConvertFrom-Json
+          $components = @("cuda_cudart", "cuda_crt", "cuda_nvcc", "libnvvm", "cuda_cccl", "cuda_nvtx", "cuda_nvdisasm", "libcublas")
+          function Find-Component([string]$name) {
+            foreach ($cand in @($name, ($name -replace "^cuda_", ""), ("cuda_" + $name))) {
+              $e = $j.$cand
+              if ($e -and $e."windows-x86_64") { return $e }
+            }
+            return $null
+          }
+          foreach ($c in $components) {
+            $e = Find-Component $c
+            if (-not $e) { throw "component '$c' (or its alias) is not in $idxUrl" }
+            $w = $e."windows-x86_64"
+            $zip = Join-Path $dl (Split-Path $w.relative_path -Leaf)
+            Write-Host "== $c $($e.version)"
+            curl.exe -sSL --retry 3 -o $zip "$env:REDIST_BASE/$($w.relative_path)"
+            if (-not (Test-Path $zip)) { throw "download failed for '$c'" }
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLower()
+            if ($hash -ne $w.sha256.ToLower()) { throw "sha256 mismatch for '$c'" }
+            $tmp = Join-Path $dl ("x_" + $c)
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $tmp)
+            $inner = Get-ChildItem -LiteralPath $tmp -Directory | Select-Object -First 1
+            if (-not $inner) { throw "archive for '$c' has no content folder" }
+            Copy-Item -Path (Join-Path $inner.FullName "*") -Destination $root -Recurse -Force
+            Remove-Item -LiteralPath $tmp -Recurse -Force
+            Remove-Item -LiteralPath $zip -Force
+          }
+          $nvcc = Join-Path $root "bin\nvcc.exe"
+          if (-not (Test-Path $nvcc)) { throw "no nvcc.exe under $root" }
+          foreach ($probe in @("nvvm\bin\cicc.exe", "nvvm\libdevice\libdevice.10.bc", "include\cuda_runtime.h",
+                               "include\cccl\cub\cub.cuh", "lib\x64\cudart.lib", "lib\x64\cublas.lib", "lib\x64\cublasLt.lib")) {
+            if (-not (Test-Path (Join-Path $root $probe))) { throw "assembled toolkit is missing $probe" }
+          }
+          "CUDA_PATH=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii
+          $vv = ($env:CUDA_VERSION -split "\.")[0..1] -join "_"
+          "CUDA_PATH_V$vv=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii
+          $root | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding ascii
+          & $nvcc --version
+
+      - name: Write the smoke source
+        shell: pwsh
+        run: |
+          $t = Join-Path $env:RUNNER_TEMP "smoke"
+          New-Item -ItemType Directory -Force -Path $t | Out-Null
+          @"
+          #include <cuda_runtime.h>
+          #include <cublas_v2.h>
+          #include <cublasLt.h>
+          __global__ void smoke_kernel(float *x, float a) { x[threadIdx.x] = x[threadIdx.x] * a + 1.0f; }
+          int main(void) {
+            float *d = nullptr;
+            cudaMalloc(&d, 1024 * sizeof(float));
+            smoke_kernel<<<1, 1024>>>(d, 2.0f);
+            cublasHandle_t h = nullptr;
+            cublasCreate(&h);
+            cublasDestroy(h);
+            cudaFree(d);
+            return 0;
+          }
+          "@ | Set-Content -Path (Join-Path $t "smoke.cu") -Encoding ascii
+
+      - name: Smoke-test nvcc (codegen + link)
+        shell: cmd
+        run: |
+          call "%VCVARS%" >nul
+          if errorlevel 1 (echo vcvars64 failed & exit /b 1)
+          "%CUDA_PATH%\bin\nvcc.exe" -arch=sm_120 -O3 -c "%RUNNER_TEMP%\smoke\smoke.cu" -o "%RUNNER_TEMP%\smoke.obj"
+          if errorlevel 1 (echo nvcc compile failed: cicc/libdevice/ptxas are not assembled correctly & exit /b 1)
+          "%CUDA_PATH%\bin\nvcc.exe" -o "%RUNNER_TEMP%\smoke.exe" "%RUNNER_TEMP%\smoke.obj" "%CUDA_PATH%\lib\x64\cudart.lib" "%CUDA_PATH%\lib\x64\cublas.lib" "%CUDA_PATH%\lib\x64\cublasLt.lib"
+          if errorlevel 1 (echo nvcc link failed: the lib/x64 import libraries are not usable & exit /b 1)
+          echo smoke ok
+
+      - name: Build the engine package
+        shell: cmd
+        run: |
+          call "%VCVARS%" >nul
+          if errorlevel 1 (echo vcvars64 failed & exit /b 1)
+          set "STRATA_CMAKE_EXTRA=%EXTRA_CMAKE%"
+          if /i "%VARIANT%"=="cuda135" set "VISION_CMAKE_EXTRA=-DCMAKE_CUDA_FLAGS=-Xcompiler=/Zc:preprocessor"
+          echo geometry=%GEOMETRY% archs=%ARCHS% configure=%STRATA_CMAKE_EXTRA%
+          python tools\packaging\build_cuda_windows.py %VARIANT%
+          if errorlevel 1 (echo build_cuda_windows.py failed & exit /b 1)
+
+      - name: Pack the artifact
+        shell: pwsh
+        run: |
+          $pkg = Get-ChildItem -Directory "out-engine-win-*" |
+            ForEach-Object { Get-ChildItem -Directory $_.FullName -ErrorAction SilentlyContinue } |
+            Where-Object { Test-Path (Join-Path $_.FullName "engine-component.json") } |
+            Select-Object -First 1
+          if (-not $pkg) { throw "no package folder with an engine-component.json under out-engine-win-*" }
+          "package: $($pkg.FullName)"
+          Get-Content (Join-Path $pkg.FullName "BUILD.json")
+          Compress-Archive -Path "$($pkg.FullName)\*" -DestinationPath ("engine-" + $pkg.Name + ".zip") -Force
+          "zip: $((Get-Item ("engine-" + $pkg.Name + ".zip")).Length) bytes"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-windows-${{ matrix.variant }}
+          path: engine-*.zip
+          retention-days: 30
+
+  # ------------------------------------------------------------- Linux CUDA x86_64 (cuda13 + cuda12)
+  linux-cuda:
+    needs: meta
+    if: inputs.targets == 'all' || contains(inputs.targets, 'linux-cuda')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    container:
+      image: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: cuda13
+            image: nvidia/cuda:13.0.2-devel-ubuntu24.04
+          - variant: cuda12
+            image: nvidia/cuda:12.9.1-devel-ubuntu24.04
+    env:
+      VARIANT: ${{ matrix.variant }}
+      SHAPE: ${{ inputs.geometry }}
+      CUDA_HOME: /usr/local/cuda
+    steps:
+      - name: Tools
+        run: |
+          df -h / | tail -1
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates cmake ninja-build python3 python3-pip patchelf
+          nvcc --version | tail -2
+          cmake --version | head -1
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Build the engine package
+        run: |
+          export SHAPE="${SHAPE}" VARIANT="${VARIANT}" CUDA_HOME="${CUDA_HOME}" OUT="$GITHUB_WORKSPACE/out-engine"
+          if [ -n "${ARCHS}" ]; then export ARCHS="${ARCHS}"; fi
+          tools/packaging/build_cuda_linux.sh
+      - name: Pack and upload
+        run: |
+          pkg=$(find out-engine -mindepth 1 -maxdepth 1 -type d | head -1)
+          [ -n "$pkg" ] || { echo "no package folder under out-engine"; exit 1; }
+          cat "$pkg/BUILD.json"
+          tar czf "engine-$(basename "$pkg").tar.gz" -C "$pkg" .
+          ls -la engine-*.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-linux-x86_64-${{ matrix.variant }}
+          path: engine-*.tar.gz
+          retention-days: 30
+
+  # ------------------------------------------------------------- Linux CUDA arm64 (DGX Spark, sm_121)
+  linux-arm-cuda:
+    needs: meta
+    if: inputs.targets == 'all' || contains(inputs.targets, 'linux-arm-cuda')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
+    container:
+      image: nvidia/cuda:13.0.2-devel-ubuntu24.04
+    env:
+      SHAPE: ${{ inputs.geometry }}
+      COMMIT: ${{ needs.meta.outputs.commit }}
+      PKGVER: ${{ needs.meta.outputs.ver }}
+    steps:
+      - name: Tools
+        run: |
+          uname -m
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates cmake ninja-build python3 python3-pip
+          nvcc --version | tail -2
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Build the engine package
+        run: |
+          export SHAPE="${SHAPE}" COMMIT="${COMMIT}" PKGVER="${PKGVER}" OUT="$GITHUB_WORKSPACE/out-engine-aarch64"
+          if [ -n "${ARCHS}" ]; then export ARCHS="${ARCHS}"; fi
+          tools/packaging/build_cuda_linux_aarch64.sh
+      - name: Pack and upload
+        run: |
+          pkg=$(find out-engine-aarch64 -mindepth 1 -maxdepth 1 -type d | head -1)
+          [ -n "$pkg" ] || { echo "no package folder under out-engine-aarch64"; exit 1; }
+          cat "$pkg/BUILD.json"
+          tar czf "engine-$(basename "$pkg").tar.gz" -C "$pkg" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-linux-aarch64-cuda13
+          path: engine-*.tar.gz
+          retention-days: 30
+
+  # ------------------------------------------------------------- macOS Metal (arm64)
+  macos-metal:
+    needs: meta
+    if: inputs.targets == 'all' || contains(inputs.targets, 'macos-metal')
+    runs-on: macos-26
+    timeout-minutes: 120
+    env:
+      SHAPE: ${{ inputs.geometry }}
+      VERSION: ${{ needs.meta.outputs.ver }}
+      METAL_CPP_URL: https://developer.apple.com/metal/cpp/files/metal-cpp_26.zip
+      METAL_CPP_SHA256: 4df3c078b9aadcb516212e9cb03004cbc5ce9a3e9c068fa3144d021db585a3a4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Tools, metal-cpp, build
+        run: |
+          command -v cmake >/dev/null || brew install cmake
+          command -v ninja >/dev/null || brew install ninja
+          mkdir -p "$HOME/strata-mac"
+          if [ ! -d "$HOME/strata-mac/metal-cpp" ]; then
+            curl -sSL -o "$HOME/strata-mac/metal-cpp.zip" "$METAL_CPP_URL"
+            echo "$METAL_CPP_SHA256  $HOME/strata-mac/metal-cpp.zip" | shasum -a 256 -c -
+            unzip -q -d "$HOME/strata-mac" "$HOME/strata-mac/metal-cpp.zip"
+          fi
+          export METAL_CPP_DIR="$HOME/strata-mac/metal-cpp"
+          export SHAPE="${SHAPE}"
+          bash tools/packaging/mac/build_engine.sh --version "$VERSION" --work "$GITHUB_WORKSPACE/pkg-mac-work" --jobs 3
+      - name: Pack and upload
+        run: |
+          pkg=$(find pkg-mac-work/pkg-mac -mindepth 1 -maxdepth 1 -type d | head -1)
+          [ -n "$pkg" ] || { echo "no package folder under pkg-mac-work/pkg-mac"; exit 1; }
+          cat "$pkg/BUILD.json"
+          tar czf "engine-$(basename "$pkg").tar.gz" -C "$pkg" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-macos-arm64-metal
+          path: engine-*.tar.gz
+          retention-days: 30
+
+  # ------------------------------------------------------------- Linux AMD HIP
+  linux-hip:
+    needs: meta
+    if: inputs.targets == 'all' || contains(inputs.targets, 'linux-hip')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    container:
+      image: rocm/dev-ubuntu-24.04:7.2.4
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [rx7900, rx9070, rx6000, halo]
+    env:
+      VARIANT: ${{ matrix.variant }}
+      SHAPE: ${{ inputs.geometry }}
+      HP: /opt/rocm
+      CORE: /opt/rocm
+      LIBW: /opt/rocm
+      PKGVER: ${{ needs.meta.outputs.ver }}
+      COMMIT: ${{ needs.meta.outputs.commit }}
+      JOBS: "4"
+    steps:
+      - name: Tools
+        run: |
+          df -h / | tail -1
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates cmake ninja-build python3 python3-pip patchelf
+          /opt/rocm/llvm/bin/clang++ --version | head -1
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Build the engine package
+        run: |
+          OUT="$GITHUB_WORKSPACE/work-hip" SHAPE="${SHAPE}" VARIANT="${VARIANT}" HP="${HP}" CORE="${CORE}" LIBW="${LIBW}" PKGVER="${PKGVER}" COMMIT="${COMMIT}" JOBS="${JOBS}" tools/packaging/build_hip_linux.sh
+      - name: Pack and upload
+        run: |
+          pkg=$(find work-hip -mindepth 1 -maxdepth 3 -type d -name '*hip*' | head -1)
+          [ -n "$pkg" ] || { echo "no hip package folder under work-hip"; find work-hip -maxdepth 3 | head -30; exit 1; }
+          cat "$pkg/BUILD.json"
+          tar czf "engine-$(basename "$pkg").tar.gz" -C "$pkg" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-linux-x86_64-hip-${{ matrix.variant }}
+          path: engine-*.tar.gz
+          retention-days: 30
+
+  # ------------------------------------------------------------- Linux Intel SYCL
+  linux-sycl:
+    needs: meta
+    if: inputs.targets == 'all' || contains(inputs.targets, 'linux-sycl')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    container:
+      image: ubuntu:24.04
+    env:
+      SHAPE: ${{ inputs.geometry }}
+      ONEAPI: /opt/intel/oneapi
+    steps:
+      - name: Tools and oneAPI 2026.1
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates cmake ninja-build python3 python3-pip patchelf wget gpg
+          wget -qO- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB | gpg --dearmor -o /usr/share/keyrings/oneapi-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" > /etc/apt/sources.list.d/oneAPI.list
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends intel-oneapi-compiler-dpcpp-cpp-2026.1=2026.1.1-325 intel-oneapi-mkl-devel-2026.1=2026.1.0-236
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Build the engine package
+        run: |
+          export SHAPE="${SHAPE}" ONEAPI="${ONEAPI}" OUT="$GITHUB_WORKSPACE/out-engine-sycl"
+          tools/packaging/build_sycl_linux.sh
+      - name: Pack and upload
+        run: |
+          pkg=$(find out-engine-sycl -mindepth 1 -maxdepth 1 -type d | head -1)
+          [ -n "$pkg" ] || { echo "no package folder under out-engine-sycl"; exit 1; }
+          cat "$pkg/BUILD.json"
+          tar czf "engine-$(basename "$pkg").tar.gz" -C "$pkg" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-linux-x86_64-sycl
+          path: engine-*.tar.gz
+          retention-days: 30
+
+  # ------------------------------------------------------------- Terminal archives
+  terminal:
+    needs: meta
+    if: inputs.targets == 'all' || contains(inputs.targets, 'terminal')
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x86_64
+            os: windows-2022
+          - target: linux-x86_64
+            os: ubuntu-24.04
+          - target: linux-aarch64
+            os: ubuntu-24.04-arm
+          - target: darwin-arm64
+            os: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Build the Terminal archive
+        shell: bash
+        run: |
+          python tools/packaging/package_terminal.py --target ${{ matrix.target }} --version "${{ needs.meta.outputs.ver }}" --out terminal-out
+      - name: Smoke it
+        shell: bash
+        run: |
+          arch=$(ls terminal-out | head -1)
+          echo "archive: $arch"
+          python tools/packaging/smoke_terminal.py "terminal-out/$arch"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: terminal-${{ matrix.target }}
+          path: terminal-out/*
+          retention-days: 30
+
+  # ------------------------------------------------------------- Release on the fork
+  release:
+    needs: [meta, windows-cuda, linux-cuda, linux-arm-cuda, macos-metal, linux-hip, linux-sycl, terminal]
+    if: always() && needs.meta.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: What was built
+        run: |
+          find assets -maxdepth 1 -type f -printf "  %10s  %p\n" | sort -k2 || echo "no artifacts"
+      - name: Create the Release on this fork
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+          SHORT: ${{ needs.meta.outputs.short }}
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          files=$(find assets -maxdepth 1 -type f | sort)
+          [ -n "$files" ] || { echo "no artifacts to attach"; exit 1; }
+          args=(--tag "$TAG" --target "$GITHUB_REF_NAME" --title "$TAG (q4 fork build, run ${{ github.run_number }})")
+          if [ "$DRAFT" = "true" ]; then args+=(--draft); else args+=(--publish); fi
+          args+=(--notes "Engine packages and Terminal archives built from commit $SHORT by Actions run ${{ github.run_number }}. GitHub-hosted runners, NVIDIA redistributable CUDA, unsigned; shape ${{ inputs.geometry }}.")
+          # shellcheck disable=SC2086
+          gh release create "${args[@]}" $files
+          gh release view "$TAG" --json url --jq '.url'
+          gh release view "$TAG" --json assets --jq '.assets[].name'
