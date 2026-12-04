@@ -54,8 +54,12 @@ LINUX_OS = (
 LINUX_DRIVER = (
     "libcuda.so.1", "libcuda.so", "libnvidia-*.so*", "libnvcuvid.so*", "libze_intel_gpu.so*", "libze_loader.so*",
     "libOpenCL.so*", "libvulkan.so*", "libGLX*.so*", "libEGL*.so*", "libamdgpu*.so*", "libhsa-runtime64.so*",
-    "libdrm_amdgpu.so*", "libigdrcl.so*", "libnvidia-ml.so*",
+    "libdrm_amdgpu.so*", "libdrm.so.2", "libigdrcl.so*", "libnvidia-ml.so*",
 )
+# libdrm.so.2 joins the driver list (this fork): libhsa-runtime64.so.1 imports it and the packaging gate refused it as
+# "neither bundled nor part of the OS or the GPU driver". Any Linux install that can run a HIP engine has it: the ROCm
+# driver packages depend on libdrm2 (and the kernel's amdgpu DRM stack is what it wraps), and shipping our own copy
+# beside the driver's would only risk shadowing a newer one.
 
 # ---- macOS -----------------------------------------------------------------------------------------------------------------
 MAC_OS_PREFIXES = ("/usr/lib/", "/System/Library/")

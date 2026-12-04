@@ -1,0 +1,9 @@
+libzstd.so.1: the Zstandard compression library
+
+This engine package carries an unmodified copy of libzstd.so.1 from the build machine. The AMD ROCm compiler library
+libamd_comgr.so.3 in this package needs it, and some Linux systems (containers, minimal installs) do not have it.
+
+License: Dual BSD-3-Clause / GPL-2.0-or-later; the distribution package libzstd1 uses the BSD-3-Clause (SPDX:
+BSD-3-Clause), and the build machine's /usr/share/doc/libzstd1/copyright is copied beside this notice when available.
+
+Source code: https://github.com/facebook/zstd.

@@ -1,0 +1,10 @@
+libnuma.so.1: NUMA (Non-Uniform Memory Access) policy library, from numactl
+
+This engine package carries an unmodified copy of libnuma.so.1 from the build machine. The AMD ROCm runtime
+libhsa-runtime64.so.1 in this package needs it, and some Linux systems (containers, minimal installs) do not have it.
+
+License: GNU Lesser General Public License, version 2.1 or later (SPDX: LGPL-2.1-or-later), with some files under a
+permissive Intel-style copyright; the build machine's /usr/share/doc/libnuma1/copyright is copied beside this notice
+when available.
+
+Source code: https://github.com/numactl/numactl.

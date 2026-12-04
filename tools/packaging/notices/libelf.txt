@@ -1,0 +1,11 @@
+libelf.so.1: the ELF object-file reader, from elfutils
+
+This engine package carries an unmodified copy of libelf.so.1 from the build machine. The AMD ROCm runtime
+libhsa-runtime64.so.1 in this package needs it, and some Linux systems (containers, minimal installs) do not have it.
+
+License: ELFutils is dual-licensed; the libraries (including libelf) are GNU Lesser General Public License, version 2
+or later (SPDX: LGPL-2.0-or-later), and the programs are GPL-2.0-or-later. The build machine's copy is the
+distribution package libelf1 / libelf1t64, whose /usr/share/doc/libelf1*/copyright is copied beside this notice when
+available.
+
+Source code: https://elfutils.github.io/ (https://sourceware.org/elfutils/).
