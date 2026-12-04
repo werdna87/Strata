@@ -303,6 +303,9 @@ jobs:
       - name: Build the engine package
         run: |
           export SHAPE="${SHAPE}" VARIANT="${VARIANT}" CUDA_HOME="${CUDA_HOME}" OUT="$GITHUB_WORKSPACE/out-engine"
+          # package_engine.py refuses a binary whose RUNPATH points at the build machine
+          # (/usr/local/cuda-13.0/...): a PC without that folder could not start it. Build it looking beside itself.
+          export STRATA_CMAKE_EXTRA='-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH=$ORIGIN'
           if [ -n "${ARCHS}" ]; then export ARCHS="${ARCHS}"; fi
           bash tools/packaging/build_cuda_linux.sh
       - name: Pack and upload
