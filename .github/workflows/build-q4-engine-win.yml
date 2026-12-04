@@ -228,11 +228,17 @@ jobs:
       - name: Pack the artifact
         shell: pwsh
         run: |
-          $dir = Get-ChildItem -Directory "out-engine-win-*" | Select-Object -First 1
-          if (-not $dir) { throw "no package folder produced" }
-          Get-Content (Join-Path $dir.FullName "BUILD.json")
-          Get-ChildItem -Recurse -File $dir.FullName | ForEach-Object { "  {0,10:N0} KB  {1}" -f ($_.Length/1KB), $_.Name }
-          Compress-Archive -Path "$($dir.FullName)\*" -DestinationPath "engine-$env:GEOMETRY-$env:VARIANT-windows.zip" -Force
+          # build_cuda_windows.py writes out-engine-win-<variant>/<version>-<platform>-<backend>-<variant>/BUILD.json
+          $pkg = Get-ChildItem -Directory "out-engine-win-*" |
+            ForEach-Object { Get-ChildItem -Directory $_.FullName -ErrorAction SilentlyContinue } |
+            Where-Object { Test-Path (Join-Path $_.FullName "BUILD.json") } |
+            Select-Object -First 1
+          if (-not $pkg) { throw "no package folder with a BUILD.json under out-engine-win-*" }
+          "package: $($pkg.FullName)"
+          Get-Content (Join-Path $pkg.FullName "BUILD.json")
+          Get-ChildItem -Recurse -File $pkg.FullName | ForEach-Object { "  {0,10:N0} KB  {1}" -f ($_.Length/1KB), $_.Name }
+          if (-not (Test-Path (Join-Path $pkg.FullName "strata.exe"))) { throw "the package has no strata.exe" }
+          Compress-Archive -Path "$($pkg.FullName)\*" -DestinationPath "engine-$env:GEOMETRY-$env:VARIANT-windows.zip" -Force
           "zip: $((Get-Item "engine-$env:GEOMETRY-$env:VARIANT-windows.zip").Length) bytes"
 
       - name: Upload engine package
