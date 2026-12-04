@@ -25,7 +25,7 @@ from strata_control import updater  # noqa: E402
 
 COMMON = "strata-feed.json"
 ARM = "strata-feed-linux-aarch64.json"
-RELEASE = "https://github.com/Niko1221/Strata/releases/latest/download"
+RELEASE = "https://github.com/werdna87/Strata/releases/latest/download"      # this fork publishes its own feed; the mechanism is unchanged
 
 
 def host(platform):

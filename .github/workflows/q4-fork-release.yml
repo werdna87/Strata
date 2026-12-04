@@ -64,15 +64,21 @@ jobs:
       - uses: actions/checkout@v4
       - id: read
         run: |
-          ver=$(sed -n 's/^[[:space:]]*project([^)]*VERSION[[:space:]]*\([0-9][0-9.]*\).*/\1/p' engine/CMakeLists.txt | head -1)
-          [ -n "$ver" ] || { echo "no project VERSION in engine/CMakeLists.txt"; exit 1; }
+          base=$(sed -n 's/^[[:space:]]*project([^)]*VERSION[[:space:]]*\([0-9][0-9.]*\).*/\1/p' engine/CMakeLists.txt | head -1)
+          [ -n "$base" ] || { echo "no project VERSION in engine/CMakeLists.txt"; exit 1; }
+          # The fork's own version band: 9.<upstream minor>.<upstream patch>.<utc stamp> (tools/packaging/fork_identity.py).
+          # Feed versions may only be digits, so a fork marker has to be one; major 9 is both unmistakable and newer than
+          # anything upstream offers, so `strata update` never replaces a fork engine with an upstream one.
+          ver=$(python3 tools/packaging/fork_identity.py --cmake engine/CMakeLists.txt --check)
           echo "ver=$ver" >> "$GITHUB_OUTPUT"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "short=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+          echo "fork_id=werdna87/q4" >> "$GITHUB_OUTPUT"
       - id: tag
         run: |
           t="${{ inputs.tag }}"
-          [ -z "$t" ] && t="q4-${{ steps.read.outputs.ver }}.${{ github.run_number }}"
+          [ -z "$t" ] && t="v${{ steps.read.outputs.ver }}"
           echo "tag=$t" >> "$GITHUB_OUTPUT"
 
   # ------------------------------------------------------------- Windows CUDA (cuda13 + cuda135)
@@ -98,10 +104,15 @@ jobs:
       SHAPE: ${{ inputs.geometry }}
       BUILD_JOBS: "4"
       STRATA_KEEP_SYMBOLS: "0"
+      STRATA_FORK_ID: "werdna87/q4"
+      STRATA_ENGINE_NOTES: "werdna87/q4 personal build, geometry ${{ inputs.geometry }}"
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+      - name: Fork version stamp (this checkout only; nothing is committed)
+        shell: bash
+        run: python tools/packaging/fork_identity.py --version "${{ needs.meta.outputs.ver }}"
 
       - name: Show toolchain and locate vcvars64
         shell: pwsh
@@ -263,6 +274,8 @@ jobs:
       VARIANT: ${{ matrix.variant }}
       SHAPE: ${{ inputs.geometry }}
       CUDA_HOME: /usr/local/cuda
+      STRATA_FORK_ID: "werdna87/q4"
+      STRATA_ENGINE_NOTES: "werdna87/q4 personal build, geometry ${{ inputs.geometry }}"
     steps:
       - name: Tools
         run: |
@@ -274,6 +287,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+      - name: Fork version stamp (this checkout only; nothing is committed)
+        shell: bash
+        run: python3 tools/packaging/fork_identity.py --version "${{ needs.meta.outputs.ver }}"
       - name: Build the engine package
         run: |
           export SHAPE="${SHAPE}" VARIANT="${VARIANT}" CUDA_HOME="${CUDA_HOME}" OUT="$GITHUB_WORKSPACE/out-engine"
@@ -304,6 +320,8 @@ jobs:
       SHAPE: ${{ inputs.geometry }}
       COMMIT: ${{ needs.meta.outputs.commit }}
       PKGVER: ${{ needs.meta.outputs.ver }}
+      STRATA_FORK_ID: "werdna87/q4"
+      STRATA_ENGINE_NOTES: "werdna87/q4 personal build, geometry ${{ inputs.geometry }}"
     steps:
       - name: Tools
         run: |
@@ -314,6 +332,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+      - name: Fork version stamp (this checkout only; nothing is committed)
+        shell: bash
+        run: python3 tools/packaging/fork_identity.py --version "${{ needs.meta.outputs.ver }}"
       - name: Build the engine package
         run: |
           export SHAPE="${SHAPE}" COMMIT="${COMMIT}" PKGVER="${PKGVER}" OUT="$GITHUB_WORKSPACE/out-engine-aarch64"
@@ -342,10 +363,15 @@ jobs:
       VERSION: ${{ needs.meta.outputs.ver }}
       METAL_CPP_URL: https://developer.apple.com/metal/cpp/files/metal-cpp_26.zip
       METAL_CPP_SHA256: 4df3c078b9aadcb516212e9cb03004cbc5ce9a3e9c068fa3144d021db585a3a4
+      STRATA_FORK_ID: "werdna87/q4"
+      STRATA_ENGINE_NOTES: "werdna87/q4 personal build, geometry ${{ inputs.geometry }}"
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+      - name: Fork version stamp (this checkout only; nothing is committed)
+        shell: bash
+        run: python3 tools/packaging/fork_identity.py --version "${{ needs.meta.outputs.ver }}"
       - name: Tools, metal-cpp, build
         run: |
           command -v cmake >/dev/null || brew install cmake
@@ -392,6 +418,8 @@ jobs:
       PKGVER: ${{ needs.meta.outputs.ver }}
       COMMIT: ${{ needs.meta.outputs.commit }}
       JOBS: "4"
+      STRATA_FORK_ID: "werdna87/q4"
+      STRATA_ENGINE_NOTES: "werdna87/q4 personal build, geometry ${{ inputs.geometry }}"
     steps:
       - name: Tools
         run: |
@@ -402,6 +430,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+      - name: Fork version stamp (this checkout only; nothing is committed)
+        shell: bash
+        run: python3 tools/packaging/fork_identity.py --version "${{ needs.meta.outputs.ver }}"
       - name: Build the engine package
         run: |
           OUT="$GITHUB_WORKSPACE/work-hip" SHAPE="${SHAPE}" VARIANT="${VARIANT}" HP="${HP}" CORE="${CORE}" LIBW="${LIBW}" PKGVER="${PKGVER}" COMMIT="${COMMIT}" JOBS="${JOBS}" tools/packaging/build_hip_linux.sh
@@ -428,6 +459,8 @@ jobs:
     env:
       SHAPE: ${{ inputs.geometry }}
       ONEAPI: /opt/intel/oneapi
+      STRATA_FORK_ID: "werdna87/q4"
+      STRATA_ENGINE_NOTES: "werdna87/q4 personal build, geometry ${{ inputs.geometry }}"
     steps:
       - name: Tools and oneAPI 2026.1
         run: |
@@ -440,6 +473,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+      - name: Fork version stamp (this checkout only; nothing is committed)
+        shell: bash
+        run: python3 tools/packaging/fork_identity.py --version "${{ needs.meta.outputs.ver }}"
       - name: Build the engine package
         run: |
           export SHAPE="${SHAPE}" ONEAPI="${ONEAPI}" OUT="$GITHUB_WORKSPACE/out-engine-sycl"
@@ -482,6 +518,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+      - name: Fork version stamp (this checkout only; nothing is committed)
+        shell: bash
+        run: python3 tools/packaging/fork_identity.py --version "${{ needs.meta.outputs.ver }}"
       - name: Build the Terminal archive
         shell: bash
         run: |
@@ -500,29 +539,108 @@ jobs:
 
   # ------------------------------------------------------------- Release on the fork
   release:
+    # One Release on the fork, tagged v<fork version>, holding the signed feed and everything it points at: the engine
+    # packages (flat, because a GitHub Release's assets have no folders), the Terminal archives, install.sh / install.ps1,
+    # install-manifest.txt, strata-feed.json(+.sig) and test-trust.json. It is signed with the secret FORK_FEED_KEY, whose
+    # public half is committed in terminal/strata_control/update_keys.json, so a Strata installed from this fork verifies
+    # the feed with no environment variable and its Update buttons read this Release, not upstream's.
     needs: [meta, windows-cuda, linux-cuda, linux-arm-cuda, macos-metal, linux-hip, linux-sycl, terminal]
     if: always() && needs.meta.result == 'success' && contains(inputs.targets, 'release')
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      STRATA_FORK_ID: "werdna87/q4"
+      FEED_URL: https://github.com/werdna87/Strata/releases/latest/download
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
       - uses: actions/download-artifact@v4
         with:
-          path: assets
+          path: dist
           merge-multiple: true
-      - name: What was built
+      - name: Unpack the engine packages (the feed signs and packs folders, not archives)
         run: |
-          find assets -maxdepth 1 -type f -printf "  %10s  %p\n" | sort -k2 || echo "no artifacts"
-      - name: Create the Release on this fork
+          mkdir -p pkgs
+          for f in dist/engine-*.tar.gz dist/engine-*.zip; do
+            [ -e "$f" ] || continue
+            d="pkgs/$(basename "$f")"; d="${d%.tar.gz}"; d="${d%.zip}"
+            mkdir -p "$d"
+            case "$f" in
+              *.zip) python3 -c 'import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$f" "$d" ;;
+              *) tar xzf "$f" -C "$d" ;;
+            esac
+            if [ ! -f "$d/engine-component.json" ]; then echo "  $f: no manifest, skipped"; rm -rf "$d"; continue; fi
+            echo "  $d: $(python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m["platform"], m["backend"], m["version"], m.get("shape") or "-", m.get("build_id") or "-")' "$d/engine-component.json")"
+          done
+          n=$(find pkgs -mindepth 1 -maxdepth 1 -type d | wc -l)
+          echo "engine packages to publish: $n"
+          [ "$n" -gt 0 ] || { echo "nothing to publish: no engine job succeeded"; exit 1; }
+      - name: The fork's feed key, from the Actions secret
+        run: |
+          if [ -z "${{ secrets.FORK_FEED_KEY }}" ]; then
+            echo "secret FORK_FEED_KEY is not set: the feed could only be signed with a throwaway key, which this fork's"                  "installed Control would refuse. Generate one with feed_tool.py keygen and store its feed-key.json as that secret."
+            exit 1
+          fi
+          mkdir -p feed-keys
+          printf '%s' "${{ secrets.FORK_FEED_KEY }}" > feed-keys/feed-key.json
+          chmod 600 feed-keys/feed-key.json
+          python3 - <<'PY'
+          import json, sys
+          sys.path.insert(0, "terminal")
+          from strata_control import signing
+          key = json.load(open("feed-keys/feed-key.json"))
+          pub = signing.public_part(key)
+          json.dump({"keys": [pub]}, open("feed-keys/feed-key.pub.json", "w"), indent=1)
+          shipped = [k["key_id"] for k in json.load(open("terminal/strata_control/update_keys.json"))["keys"]]
+          if pub["key_id"] not in shipped:
+              sys.exit(f"the committed update_keys.json does not carry this secret's key: {pub['key_id']} not in {shipped}")
+          print("feed key", pub["key_id"], "is shipped in update_keys.json")
+          PY
+      - name: Build the signed feed
+        run: |
+          mkdir -p feed
+          args=(--out feed --keys feed-keys --flat --url "$FEED_URL"
+                --sequence "$(date -u +%Y%m%d%H%M%S)" --channel stable
+                --version "${{ needs.meta.outputs.ver }}")
+          for d in pkgs/*/; do args+=(--engine "$d"); done
+          for t in dist/strata-terminal-*; do [ -e "$t" ] && args+=(--terminal "$t"); done
+          python3 tools/packaging/make_local_feed.py "${args[@]}"
+          echo "--- feed ---"
+          find feed -maxdepth 2 -type f -printf "  %10s  %p\n" | sort -k2
+      - name: Publish the Release on this fork
         env:
           TAG: ${{ needs.meta.outputs.tag }}
+          VER: ${{ needs.meta.outputs.ver }}
           SHORT: ${{ needs.meta.outputs.short }}
           DRAFT: ${{ inputs.draft }}
+          GEOMETRY: ${{ inputs.geometry }}
+          RUN: ${{ github.run_number }}
         run: |
-          files=$(find assets -maxdepth 1 -type f | sort)
-          [ -n "$files" ] || { echo "no artifacts to attach"; exit 1; }
-          args=(--tag "$TAG" --target "$GITHUB_REF_NAME" --title "$TAG (q4 fork build, run ${{ github.run_number }})")
-          if [ "$DRAFT" = "true" ]; then args+=(--draft); else args+=(--publish); fi
-          args+=(--notes "Engine packages and Terminal archives built from commit $SHORT by Actions run ${{ github.run_number }}. GitHub-hosted runners, NVIDIA redistributable CUDA, unsigned; shape ${{ inputs.geometry }}.")
-          # shellcheck disable=SC2086
-          gh release create "${args[@]}" $files
-          gh release view "$TAG" --json url --jq '.url'
-          gh release view "$TAG" --json assets --jq '.assets[].name'
+          assets=$(find feed -maxdepth 2 -type f ! -name '*.entry.json' | sort)
+          extra=$(ls dist/strata-terminal-* 2>/dev/null || true)
+          [ -n "$assets" ] || { echo "no feed was built"; exit 1; }
+          notes="Strata **werdna87/q4** fork build $VER (engine version band 9.x: this fork, not upstream Strata).
+          Built by Actions run $RUN from commit $SHORT, geometry $GEOMETRY, on GitHub-hosted runners with NVIDIA redistributable CUDA.
+
+          Install (Windows):
+
+              \$env:STRATA_INSTALL_TEST_TRUST='1'   # only needed the first time, if your Control predates this fork's feed key
+              irm -TimeoutSec 120 https://github.com/werdna87/Strata/releases/latest/download/install.ps1 | iex
+
+          Install (Linux / macOS):
+
+              curl -fsSL https://github.com/werdna87/Strata/releases/latest/download/install.sh -o install.sh && STRATA_INSTALL_TEST_TRUST=1 sh install.sh
+
+          Afterwards `strata update` reads this fork's feed by default (terminal/strata_cli/update_cmd.py) and verifies it
+          with the key committed in terminal/strata_control/update_keys.json - no environment variable.
+          The desktop app's own self-updater is NOT repointed here: its installer is not built by this pipeline, and no
+          signing key for it exists on the fork."
+          args=(--tag "$TAG" --target "$GITHUB_REF_NAME" --title "$VER — werdna87/q4 fork build")
+          if [ "$DRAFT" = "true" ]; then args+=(--draft); fi
+          gh release create "${args[@]}" --notes "$notes"
+          gh release upload "$TAG" $assets $extra --cnew
+          gh release view "$TAG" --json url,isDraft,assets --jq '{url, isDraft, assets: [.assets[].name]}'
+

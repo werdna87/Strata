@@ -40,6 +40,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import binary_deps  # noqa: E402
+import fork_identity  # noqa: E402
 import lib_notices  # noqa: E402
 import elf_check  # noqa: E402
 from strata_control import engine_component as ec, shape_engine  # noqa: E402
@@ -359,9 +360,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--min-driver", action="append", default=[], metavar="VENDOR=VERSION",
                     help="the oldest driver, e.g. nvidia=580.65; repeat for several vendors")
     ap.add_argument("--variant", default="", help="tag when one backend has several builds (cuda13, cuda12); goes in the folder name")
-    ap.add_argument("--build-id", default=None, help="default: the source commit of this checkout")
+    ap.add_argument("--build-id", default=None, help="default: the source commit of this checkout, with STRATA_FORK_ID appended when set (a fork's own mark)")
     ap.add_argument("--min-runtime", default=None)
-    ap.add_argument("--notes", default="")
+    ap.add_argument("--notes", default=None, help="default: STRATA_ENGINE_NOTES (a fork stamps its identity into the manifest there)")
     ap.add_argument("--tree", action="store_true", help="every regular file under --src, recursively")
     ap.add_argument("--search", action="append", default=[], type=Path, metavar="DIR",
                     help="folder to copy a missing imported DLL from (default on Windows: CUDA_PATH/bin/x64, HIP_PATH/bin, PATH)")
@@ -412,6 +413,10 @@ def main(argv: list[str] | None = None) -> int:
         if not vendor or not version:
             ap.error(f"--min-driver {item!r} is not VENDOR=VERSION")
         drivers[vendor] = version
+    # A fork build marks itself: CI sets STRATA_FORK_ID, and both fields of engine-component.json say so
+    # (`strata components` shows them), whether or not the build script passed its own.
+    marks = fork_identity.fork_marks(os.environ, git_build_id(), a.build_id, a.notes)
+    a.build_id, a.notes = marks["build_id"], marks["notes"]
     a.out.mkdir(parents=True, exist_ok=True)
     folder = build(a.src, a.backend, a.version, a.platform or host_platform(), a.out, entry=a.entrypoint,
                    archs=tuple(a.arch), min_driver=drivers, build_id=a.build_id, min_runtime=a.min_runtime,

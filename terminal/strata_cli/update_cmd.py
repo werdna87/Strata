@@ -30,9 +30,12 @@ import sys
 import threading
 from pathlib import Path
 
-#: Where the feed is read when nothing else is set: the files of the latest GitHub release of Niko1221/Strata (the same folder the
-#: one-line installers use). Only a feed signed with a key in update_keys.json (or STRATA_UPDATE_TRUSTED_KEYS) is accepted.
-DEFAULT_FEED = "https://github.com/Niko1221/Strata/releases/latest/download/strata-feed.json"
+#: Where the feed is read when nothing else is set: the files of the latest GitHub release of **werdna87/Strata** — this
+#: fork's own feed, not upstream Strata's. Everything this fork installs (Terminal, Control, engine) therefore updates from
+#: the fork's releases; upstream's feed is never read unless named with `--feed` or `STRATA_UPDATE_FEED`.
+#: Only a feed signed with a key in update_keys.json (or STRATA_UPDATE_TRUSTED_KEYS) is accepted; this fork ships its own
+#: feed key beside upstream's, so a fork-signed feed verifies without any environment variable.
+DEFAULT_FEED = "https://github.com/werdna87/Strata/releases/latest/download/strata-feed.json"
 ENV_FEED = "STRATA_UPDATE_FEED"
 
 ENV_APP_VERSION = "STRATA_APP_VERSION"

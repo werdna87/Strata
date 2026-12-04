@@ -30,7 +30,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 ROOT = REPO / "terminal"          # the Terminal's source tree: the same layout as the archive
-RELEASE_FEED = "https://github.com/Niko1221/Strata/releases/latest/download"      # the address built into install.sh / install.ps1; a local feed bakes its own in its place
+RELEASE_FEED = "https://github.com/werdna87/Strata/releases/latest/download"      # the address built into install.sh / install.ps1; a local feed bakes its own in its place
 sys.path.insert(0, str(REPO / "tools" / "packaging"))
 sys.path.insert(0, str(ROOT))
 
@@ -63,6 +63,9 @@ def main(argv=None) -> int:
     ap.add_argument("--sequence", type=int, default=1)
     ap.add_argument("--version", default=None, help="control version label (default: from the first terminal archive's VERSION)")
     ap.add_argument("--channel", default="stable")
+    ap.add_argument("--flat", action="store_true",
+                    help="the archives are hosted beside the feed rather than in engine/ and control/ subfolders: a GitHub "
+                         "Release's assets have no folders, so the feed's entry URLs must be bare file names")
     a = ap.parse_args(argv)
 
     out = a.out.resolve()
@@ -86,13 +89,14 @@ def main(argv=None) -> int:
                         "macos-arm64" if ("darwin" in term.name or "macos" in term.name) else
                         "linux-aarch64" if "aarch64" in term.name else "linux-x86_64")      # the feed's own platform names
             fmt = "zip" if platform.startswith("windows") else "tar.gz"
-            entry = ft.pack_control(folder, out / "control", version=v, platform=platform, fmt=fmt)
+            entry = ft.pack_control(folder, out / "control", version=v, platform=platform, fmt=fmt,
+                                    url_prefix="" if a.flat else "control/")
             print(f"control {platform} {v}: {entry['size'] // 1048576} MB")
         for n, pkg in enumerate(a.engine):
             copy = tmpdir / f"e{n}" / pkg.name
             shutil.copytree(pkg, copy, symlinks=True)
             ft.sign_package(copy, key)
-            entry = ft.pack_engine(copy, out / "engine")
+            entry = ft.pack_engine(copy, out / "engine", url_prefix="" if a.flat else "engine/")
             print(f"engine {entry['platform']}-{entry['backend']} {entry['version']}: {entry['size'] // 1048576} MB")
             shutil.rmtree(copy.parent, ignore_errors=True)
     for pack in a.drafter:

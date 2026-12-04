@@ -21,7 +21,7 @@ class ShippedKeys(unittest.TestCase):
     def test_the_release_feed_key_is_shipped_and_valid(self):
         with mock.patch.dict(os.environ, {signing.ENV_EXTRA_KEYS: ""}):
             keys = signing.load_trusted_keys()
-        self.assertEqual(list(keys), [RELEASE_KEY_ID])           # only the release key: no tester or local-test key in a release build
+        self.assertEqual(sorted(keys), sorted(["5d1bc23abbeffd0d", "f11a3609f6a00253"]))   # upstream's release key and this fork's own; no tester or local-test key
         self.assertEqual(signing.key_id_of(keys[RELEASE_KEY_ID]), RELEASE_KEY_ID)
 
     def test_the_app_key_is_the_one_in_the_tauri_config(self):

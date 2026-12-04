@@ -14,6 +14,13 @@ SCHEMA_VERSION = 1
 #: two equal, except for a Terminal-only release such as 0.2.3.1 or 0.2.4, whose app stays 0.2.3). `version()` below is the files' build number, which the engine-compatibility checks compare, so it stays numeric.
 PRODUCT_VERSION = "0.2.25"
 
+#: This checkout is **werdna87's fork** of Strata, not upstream Niko1221/Strata. The same string marks the engine packages
+#: (`tools/packaging/package_engine.py` reads `STRATA_FORK_ID` into `build_id` and `STRATA_ENGINE_NOTES` into `notes`), the
+#: feed the updater reads by default (`strata_cli/update_cmd.py: DEFAULT_FEED`) and the release tags CI publishes
+#: (`v9.<upstream minor>.<upstream patch>.<utc stamp>`), so a fork build is never mistaken for the original.
+FORK = "werdna87/q4"
+FORK_LABEL = f"{FORK} fork"
+
 
 def version() -> str:
     """The terminal's version: the VERSION file of an archive, else the source tree's CMake project version."""
