@@ -675,14 +675,20 @@ jobs:
           echo "engine packages to publish: $n"
           [ "$n" -gt 0 ] || { echo "nothing to publish: no engine job succeeded"; exit 1; }
       - name: The fork's feed key, from the Actions secret
+        env:
+          # an environment variable, not interpolated into the script: the key file is JSON and contains double
+          # quotes, so `${{ secrets.FORK_FEED_KEY }}` inside a shell string broke the quoting and the file written
+          # to disk was unparseable (json.decoder.JSONDecodeError: Expecting property name enclosed in double quotes).
+          FORK_FEED_KEY: ${{ secrets.FORK_FEED_KEY }}
         run: |
-          if [ -z "${{ secrets.FORK_FEED_KEY }}" ]; then
-            echo "secret FORK_FEED_KEY is not set: the feed could only be signed with a throwaway key, which this fork's"                  "installed Control would refuse. Generate one with feed_tool.py keygen and store its feed-key.json as that secret."
+          if [ -z "$FORK_FEED_KEY" ]; then
+            echo "secret FORK_FEED_KEY is not set: the feed could only be signed with a throwaway key, which this fork's installed Control would refuse. Generate one with feed_tool.py keygen and store its feed-key.json as that secret."
             exit 1
           fi
           mkdir -p feed-keys
-          printf '%s' "${{ secrets.FORK_FEED_KEY }}" > feed-keys/feed-key.json
+          printf '%s\n' "$FORK_FEED_KEY" > feed-keys/feed-key.json
           chmod 600 feed-keys/feed-key.json
+          python3 -c 'import json; d=json.load(open("feed-keys/feed-key.json")); print("feed key file parses, key_id", d["key_id"])'
           python3 - <<'PY'
           import json, sys
           sys.path.insert(0, "terminal")
