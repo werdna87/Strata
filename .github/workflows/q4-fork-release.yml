@@ -473,15 +473,17 @@ jobs:
           # "Could not find a package configuration file provided by hipblas" without them.
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates cmake ninja-build python3 python3-pip patchelf
           DEBIAN_FRONTEND=noninteractive apt-get install -y hip-dev hipblas-dev hipblaslt-dev rocblas-dev
-          # The dev packages install cmake config files, but ROCm 7.2.4 does not use the <Pkg>Config.cmake
-          # spelling my first attempt assumed, so look for both and show what is really there. hip and hipblas
-          # are REQUIRED in engine/cmake/hip_backend.cmake; rocblas and hipblaslt are QUIET there.
+          # The dev packages install cmake config files, but ROCm 7.2.4 puts them under /opt/rocm-7.2.4 and
+          # /opt/rocm is a symlink there — plain `find` does not follow it, so my first probe found nothing.
+          # Verified from the packages themselves: hipblas-dev ships
+          # /opt/rocm-7.2.4/lib/cmake/hipblas/hipblas-config.cmake (the hyphen spelling, not hipblasConfig.cmake).
+          # hip and hipblas are REQUIRED in engine/cmake/hip_backend.cmake; rocblas and hipblaslt are QUIET there.
           echo "--- cmake files the ROCm packages installed:"
-          find /opt/rocm /usr -iname '*hipblas*' -o -iname '*rocblas*' -o -iname 'hip-config.cmake' | grep -iE '\.cmake$' | head -20 || true
+          find -L /opt/rocm /usr \( -iname '*hipblas*' -o -iname '*rocblas*' \) 2>/dev/null | grep -iE '\.cmake$' | head -20 || true
           prefixes=""; missing=""
           for pkg in hip hipblas hipblaslt rocblas; do
-            f=$(find /opt/rocm /usr -iname "${pkg}-config.cmake" 2>/dev/null | head -1)
-            [ -n "$f" ] || f=$(find /opt/rocm /usr -iname "${pkg}Config.cmake" 2>/dev/null | head -1)
+            f=$(find -L /opt/rocm /usr -iname "${pkg}-config.cmake" 2>/dev/null | head -1)
+            [ -n "$f" ] || f=$(find -L /opt/rocm /usr -iname "${pkg}Config.cmake" 2>/dev/null | head -1)
             if [ -n "$f" ]; then echo "  ${pkg}: $f"; prefixes="${prefixes}:$(dirname "$(dirname "$f")")"; else missing="$missing $pkg"; fi
           done
           case " $missing " in *" hipblas "*|*" hip "*) echo "no hip/hipblas cmake config after installing the dev packages (missing:$missing)"; exit 1;; esac
