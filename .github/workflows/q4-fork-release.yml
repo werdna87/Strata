@@ -654,9 +654,9 @@ jobs:
           - target: linux-aarch64
             os: ubuntu-24.04-arm
             py: python3
-          - target: darwin-arm64
-            os: macos-26
-            py: python3
+    # darwin-arm64 is NOT in this matrix: GitHub gives this account only one hosted macOS runner at a time, so a
+    # macos-26 entry here competed with the `macos-metal` job and GitHub cancelled the loser after 15 minutes with zero
+    # steps ("no runner"). Serializing them (see terminal-macos below) is what makes both legs finish.
     steps:
       - uses: actions/checkout@v4
         with:
@@ -700,6 +700,49 @@ jobs:
           path: terminal-out/*
           retention-days: 30
 
+  # ---------------------------------------------------------------- macOS Terminal
+  # Its own job, gated on macos-metal: hosted macOS capacity for this account is one runner at a time, and a
+  # macos-26 matrix entry running beside macos-metal meant GitHub cancelled one of them after 15 minutes with zero
+  # steps. Sequencing them costs a few minutes and gets both packages built.
+  terminal-macos:
+    needs: [meta, macos-metal]
+    if: inputs.targets == 'all' || contains(inputs.targets, 'terminal')
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Fork version stamp (this checkout only; nothing is committed)
+        shell: bash
+        run: python3 tools/packaging/fork_identity.py --version "${{ needs.meta.outputs.ver }}"
+      - name: Build the Terminal archive
+        shell: bash
+        run: |
+          python3 tools/packaging/package_terminal.py --target darwin-arm64 --version "${{ needs.meta.outputs.ver }}" --out terminal-out
+      - name: Smoke it
+        shell: bash
+        run: |
+          arch=$(find terminal-out -maxdepth 1 -type f -name '*tar.gz' -print -o -name '*zip' -print | sort | head -1)
+          [ -n "$arch" ] || { echo "package_terminal.py produced no archive"; ls -la terminal-out; exit 1; }
+          echo "archive: $arch"
+          python3 tools/packaging/smoke_terminal.py "$arch"
+      - name: Dump build logs (on failure)
+        if: failure()
+        shell: bash
+        run: |
+          logs=$(find . -maxdepth 4 -name '*.log' -not -path './docs/*' 2>/dev/null | head -16)
+          for f in $logs; do
+            echo "===== $f"
+            tail -80 "$f"
+          done
+          echo "===== folders"; ls -d */ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: terminal-darwin-arm64
+          path: terminal-out/*
+          retention-days: 30
+
   # ------------------------------------------------------------- Release on the fork
   release:
     # One Release on the fork, tagged v<fork version>, holding the signed feed and everything it points at: the engine
@@ -707,7 +750,7 @@ jobs:
     # install-manifest.txt, strata-feed.json(+.sig) and test-trust.json. It is signed with the secret FORK_FEED_KEY, whose
     # public half is committed in terminal/strata_control/update_keys.json, so a Strata installed from this fork verifies
     # the feed with no environment variable and its Update buttons read this Release, not upstream's.
-    needs: [meta, windows-cuda, linux-cuda, linux-arm-cuda, macos-metal, linux-hip, linux-sycl, terminal]
+    needs: [meta, windows-cuda, linux-cuda, linux-arm-cuda, macos-metal, linux-hip, linux-sycl, terminal, terminal-macos]
     if: always() && needs.meta.result == 'success' && contains(inputs.targets, 'release')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
