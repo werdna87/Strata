@@ -248,6 +248,16 @@ jobs:
           Compress-Archive -Path "$($pkg.FullName)\*" -DestinationPath ("engine-" + $pkg.Name + ".zip") -Force
           "zip: $((Get-Item ("engine-" + $pkg.Name + ".zip")).Length) bytes"
 
+      - name: Dump build logs (on failure)
+        if: failure()
+        shell: bash
+        run: |
+          logs=$(find . -maxdepth 4 \( -name '*.log' -o -name 'CMakeConfigureLog.yaml' \) 2>/dev/null | head -24)
+          for f in $logs; do
+            echo "===== $f"
+            tail -80 "$f"
+          done
+          echo "===== build folders"; ls -d */ 2>/dev/null | head -20
       - uses: actions/upload-artifact@v4
         with:
           name: engine-windows-${{ matrix.variant }}
@@ -302,6 +312,16 @@ jobs:
           cat "$pkg/BUILD.json"
           tar czf "engine-$(basename "$pkg").tar.gz" -C "$pkg" .
           ls -la engine-*.tar.gz
+      - name: Dump build logs (on failure)
+        if: failure()
+        shell: bash
+        run: |
+          logs=$(find . -maxdepth 4 \( -name '*.log' -o -name 'CMakeConfigureLog.yaml' \) 2>/dev/null | head -24)
+          for f in $logs; do
+            echo "===== $f"
+            tail -80 "$f"
+          done
+          echo "===== build folders"; ls -d */ 2>/dev/null | head -20
       - uses: actions/upload-artifact@v4
         with:
           name: engine-linux-x86_64-${{ matrix.variant }}
@@ -346,6 +366,16 @@ jobs:
           [ -n "$pkg" ] || { echo "no package folder under out-engine-aarch64"; exit 1; }
           cat "$pkg/BUILD.json"
           tar czf "engine-$(basename "$pkg").tar.gz" -C "$pkg" .
+      - name: Dump build logs (on failure)
+        if: failure()
+        shell: bash
+        run: |
+          logs=$(find . -maxdepth 4 \( -name '*.log' -o -name 'CMakeConfigureLog.yaml' \) 2>/dev/null | head -24)
+          for f in $logs; do
+            echo "===== $f"
+            tail -80 "$f"
+          done
+          echo "===== build folders"; ls -d */ 2>/dev/null | head -20
       - uses: actions/upload-artifact@v4
         with:
           name: engine-linux-aarch64-cuda13
@@ -391,6 +421,16 @@ jobs:
           [ -n "$pkg" ] || { echo "no package folder under pkg-mac-work/pkg-mac"; exit 1; }
           cat "$pkg/BUILD.json"
           tar czf "engine-$(basename "$pkg").tar.gz" -C "$pkg" .
+      - name: Dump build logs (on failure)
+        if: failure()
+        shell: bash
+        run: |
+          logs=$(find . -maxdepth 4 \( -name '*.log' -o -name 'CMakeConfigureLog.yaml' \) 2>/dev/null | head -24)
+          for f in $logs; do
+            echo "===== $f"
+            tail -80 "$f"
+          done
+          echo "===== build folders"; ls -d */ 2>/dev/null | head -20
       - uses: actions/upload-artifact@v4
         with:
           name: engine-macos-arm64-metal
@@ -442,6 +482,16 @@ jobs:
           [ -n "$pkg" ] || { echo "no hip package folder under work-hip"; find work-hip -maxdepth 3 | head -30; exit 1; }
           cat "$pkg/BUILD.json"
           tar czf "engine-$(basename "$pkg").tar.gz" -C "$pkg" .
+      - name: Dump build logs (on failure)
+        if: failure()
+        shell: bash
+        run: |
+          logs=$(find . -maxdepth 4 \( -name '*.log' -o -name 'CMakeConfigureLog.yaml' \) 2>/dev/null | head -24)
+          for f in $logs; do
+            echo "===== $f"
+            tail -80 "$f"
+          done
+          echo "===== build folders"; ls -d */ 2>/dev/null | head -20
       - uses: actions/upload-artifact@v4
         with:
           name: engine-linux-x86_64-hip-${{ matrix.variant }}
@@ -486,6 +536,16 @@ jobs:
           [ -n "$pkg" ] || { echo "no package folder under out-engine-sycl"; exit 1; }
           cat "$pkg/BUILD.json"
           tar czf "engine-$(basename "$pkg").tar.gz" -C "$pkg" .
+      - name: Dump build logs (on failure)
+        if: failure()
+        shell: bash
+        run: |
+          logs=$(find . -maxdepth 4 \( -name '*.log' -o -name 'CMakeConfigureLog.yaml' \) 2>/dev/null | head -24)
+          for f in $logs; do
+            echo "===== $f"
+            tail -80 "$f"
+          done
+          echo "===== build folders"; ls -d */ 2>/dev/null | head -20
       - uses: actions/upload-artifact@v4
         with:
           name: engine-linux-x86_64-sycl
@@ -520,7 +580,7 @@ jobs:
           fetch-depth: 1
       - name: Fork version stamp (this checkout only; nothing is committed)
         shell: bash
-        run: python3 tools/packaging/fork_identity.py --version "${{ needs.meta.outputs.ver }}"
+        run: ${{ matrix.py }} tools/packaging/fork_identity.py --version "${{ needs.meta.outputs.ver }}"
       - name: Build the Terminal archive
         shell: bash
         run: |
@@ -531,7 +591,17 @@ jobs:
           arch=$(ls terminal-out/*.tar.gz terminal-out/*.zip 2>/dev/null | head -1)
           [ -n "$arch" ] || { echo "package_terminal.py produced no archive"; ls -la terminal-out; exit 1; }
           echo "archive: $arch"
-          ${{ matrix.py }} tools/packaging/smoke_terminal.py "terminal-out/$arch"
+          ${{ matrix.py }} tools/packaging/smoke_terminal.py "$arch"
+      - name: Dump build logs (on failure)
+        if: failure()
+        shell: bash
+        run: |
+          logs=$(find . -maxdepth 4 \( -name '*.log' -o -name 'CMakeConfigureLog.yaml' \) 2>/dev/null | head -24)
+          for f in $logs; do
+            echo "===== $f"
+            tail -80 "$f"
+          done
+          echo "===== build folders"; ls -d */ 2>/dev/null | head -20
       - uses: actions/upload-artifact@v4
         with:
           name: terminal-${{ matrix.target }}
