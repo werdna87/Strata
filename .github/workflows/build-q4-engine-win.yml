@@ -2,12 +2,16 @@ name: Build Windows CUDA engine (q4_lite)
 
 # Personal build workflow, not part of the project's CI.
 # Runs the release's own packaging script (tools/packaging/build_cuda_windows.py) on a
-# GitHub-hosted Windows runner with a freshly installed CUDA toolkit, and uploads the
-# resulting engine package as an artifact you can download and point an instance at.
+# GitHub-hosted Windows runner, assembles the CUDA toolkit from NVIDIA's redistributable
+# ZIPs (no installer, so no elevation / no UAC prompt), and uploads the engine package as
+# an artifact you can download and point a second Strata instance at.
 #
-#    geometry  the compiled model shape: q4_lite for Qwen4-35B-A3B (PR #7774), flash_next is the default
-#    archs     CUDA architectures, semicolons; the last one also gets PTX (120 = RTX 5090)
-#    variant   cuda13 (13.0) or cuda12 (12.9)
+#    geometry         the compiled model shape: q4_lite for Qwen4-35B-A3B (PR #7774); flash_next is the default
+#    archs            CUDA architectures, semicolons; the last one also gets PTX (120 = RTX 5090)
+#    variant          cuda13 (13.0) or cuda12 (12.9)
+#    cuda_version     the NVIDIA redist index to read (redistrib_<version>.json)
+#    extra_components redist component keys to add on top of the default set, space/semicolon separated
+#                     (e.g. "libcufft libcurand libcusolver libcusparse libnpp libnvjpeg cuda_nvrtc")
 
 on:
   workflow_dispatch:
@@ -24,10 +28,18 @@ on:
         description: "cuda13 or cuda12"
         required: false
         default: "cuda13"
-      cuda_url:
-        description: "CUDA Windows network installer"
+      cuda_version:
+        description: "CUDA redist index version (e.g. 13.0.2)"
         required: false
-        default: "https://developer.download.nvidia.com/compute/cuda/13.0.2/network_installers/cuda_13.0.2_windows_network.exe"
+        default: "13.0.2"
+      extra_components:
+        description: "Extra redist component keys to assemble"
+        required: false
+        default: ""
+      build_jobs:
+        description: "Compile jobs (nvcc uses several GB of RAM per job)"
+        required: false
+        default: "4"
 
 permissions:
   contents: read
@@ -36,17 +48,20 @@ concurrency:
   group: q4-engine-win-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  GEOMETRY: ${{ inputs.geometry }}
+  ARCHS: ${{ inputs.archs }}
+  VARIANT: ${{ inputs.variant }}
+  CUDA_VERSION: ${{ inputs.cuda_version }}
+  EXTRA_COMPONENTS: ${{ inputs.extra_components }}
+  BUILD_JOBS: ${{ inputs.build_jobs }}
+  STRATA_KEEP_SYMBOLS: "0"
+  REDIST_BASE: "https://developer.download.nvidia.com/compute/cuda/redist"
+
 jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 360
-    env:
-      GEOMETRY: ${{ inputs.geometry }}
-      ARCHS: ${{ inputs.archs }}
-      VARIANT: ${{ inputs.variant }}
-      CUDA_URL: ${{ inputs.cuda_url }}
-      BUILD_JOBS: "4"
-      STRATA_KEEP_SYMBOLS: "0"
 
     steps:
       - uses: actions/checkout@v4
@@ -54,42 +69,135 @@ jobs:
           fetch-depth: 1
 
       - name: Show toolchain
+        shell: pwsh
         run: |
           cmake --version | Select-Object -First 1
           ninja --version
           python --version
           (Get-Command cl.exe -ErrorAction SilentlyContinue).Source
           vswhere -latest -property installationPath
+          Get-PSDrive C | ForEach-Object { "disk free on C: $([math]::Round($_.Free/1GB,1)) GB" }
 
-      - name: Install CUDA toolkit
+      - name: Assemble CUDA toolkit from redist ZIPs
+        shell: pwsh
         run: |
-          curl.exe -sSL -o "$env:RUNNER_TEMP\cuda.exe" "$env:CUDA_URL"
-          if (-not (Test-Path "$env:RUNNER_TEMP\cuda.exe")) { throw "download failed" }
-          # silent component install; names are the toolkit's dev components
-          $components = @(
-            "cudart_dev_13.0", "nvcc_dev_13.0", "cublas_dev_13.0", "curand_dev_13.0",
-            "cufft_dev_13.0", "cusolver_dev_13.0", "cusparse_dev_13.0", "npp_dev_13.0",
-            "nvjpeg_dev_13.0", "nvtx_dev_13.0", "visual_studio_integration_13.0"
-          )
-          & "$env:RUNNER_TEMP\cuda.exe" -s ($components -join " ") | Out-Null
-          $nvcc = Get-ChildItem "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\*\bin\nvcc.exe" | Select-Object -First 1
-          if (-not $nvcc) { throw "nvcc not installed" }
-          $env:CUDA_PATH = $nvcc.Directory.Parent.FullName
-          "CUDA_PATH=$env:CUDA_PATH" >> $env:GITHUB_ENV
-          & $nvcc.FullName --version
+          $ErrorActionPreference = "Stop"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $root = Join-Path $env:RUNNER_TEMP "cuda"
+          $dl   = Join-Path $env:RUNNER_TEMP "cuda-zips"
+          New-Item -ItemType Directory -Force -Path $root, $dl | Out-Null
+
+          $idx = Join-Path $dl "redistrib.json"
+          $idxUrl = "$env:REDIST_BASE/redistrib_$env:CUDA_VERSION.json"
+          curl.exe -sSL --retry 3 -o $idx $idxUrl
+          if (-not (Test-Path $idx)) { throw "redist index download failed: $idxUrl" }
+          $j = Get-Content $idx -Raw | ConvertFrom-Json
+
+          # the toolkit pieces build_cuda_windows.py needs: nvcc + its backend (cicc/libdevice),
+          # the headers, cudart and cublas/cublasLt (what strata.exe links and imports)
+          $components = @("cuda_cudart", "cuda_crt", "cuda_nvcc", "libnvvm", "cuda_cccl",
+                          "cuda_nvtx", "cuda_nvdisasm", "libcublas")
+          if ($env:EXTRA_COMPONENTS) {
+            $components += ($env:EXTRA_COMPONENTS -split "[,; ]+" | Where-Object { $_ })
+          }
+
+          foreach ($c in $components) {
+            $e = $j.$c
+            if (-not $e) { throw "component '$c' is not in $idxUrl" }
+            $w = $e."windows-x86_64"
+            if (-not $w) { throw "component '$c' has no windows-x86_64 entry" }
+            $zip = Join-Path $dl (Split-Path $w.relative_path -Leaf)
+            Write-Host "== $c $($e.version): $zip"
+            curl.exe -sSL --retry 3 -o $zip "$env:REDIST_BASE/$($w.relative_path)"
+            if (-not (Test-Path $zip)) { throw "download failed for '$c'" }
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLower()
+            if ($hash -ne $w.sha256.ToLower()) { throw "sha256 mismatch for '$c': got $hash want $($w.sha256)" }
+            $tmp = Join-Path $dl ("x_" + $c)
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $tmp)
+            $inner = Get-ChildItem -LiteralPath $tmp -Directory | Select-Object -First 1
+            if (-not $inner) { throw "archive for '$c' has no content folder" }
+            Copy-Item -Path (Join-Path $inner.FullName "*") -Destination $root -Recurse -Force
+            Remove-Item -LiteralPath $tmp -Recurse -Force
+            Remove-Item -LiteralPath $zip -Force
+            Get-PSDrive C | ForEach-Object { "   disk free after $c : $([math]::Round($_.Free/1GB,1)) GB" }
+          }
+
+          $nvcc = Join-Path $root "bin\nvcc.exe"
+          if (-not (Test-Path $nvcc)) { throw "no nvcc.exe under $root" }
+          foreach ($probe in @("nvvm\bin\cicc.exe", "nvvm\libdevice\libdevice.10.bc", "include\cuda_runtime.h",
+                               "include\cccl\cub\cub.cuh", "lib\x64\cudart.lib", "lib\x64\cudadevrt.lib",
+                               "lib\x64\cublas.lib", "lib\x64\cublasLt.lib", "bin\x64\cudart64_13.dll")) {
+            if (-not (Test-Path (Join-Path $root $probe))) { throw "assembled toolkit is missing $probe" }
+          }
+
+          "CUDA_PATH=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii
+          # build_cuda_windows.py prefers CUDA_PATH_V<version>; name it too so nothing falls back to a search
+          if ($env:CUDA_VERSION -like "13.*") { "CUDA_PATH_V13_0=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii }
+          if ($env:CUDA_VERSION -like "12.*") { "CUDA_PATH_V12_9=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii }
+          $root | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding ascii
+
+          & $nvcc --version
+
+      - name: Smoke-test nvcc (headers + sm_120 codegen)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $t = Join-Path $env:RUNNER_TEMP "smoke"
+          New-Item -ItemType Directory -Force -Path $t | Out-Null
+          @"
+          #include <cuda_runtime.h>
+          #include <cublas_v2.h>
+          #include <cublasLt.h>
+          #include <nvtx3/nvToolsExt.h>
+
+          __global__ void smoke_kernel(float *x, float a) {
+            x[threadIdx.x] = x[threadIdx.x] * a + 1.0f;
+          }
+
+          int main(void) {
+            float *d = nullptr;
+            cudaMalloc(&d, 1024 * sizeof(float));
+            smoke_kernel<<<1, 1024>>>(d, 2.0f);
+            cublasHandle_t h = nullptr;
+            cublasCreate(&h);
+            nvtxRangePushA("smoke");
+            nvtxRangePop();
+            cublasDestroy(h);
+            cudaFree(d);
+            return 0;
+          }
+          "@ | Set-Content -Path (Join-Path $t "smoke.cu") -Encoding ascii
+
+          $nvcc = Join-Path $env:CUDA_PATH "bin\nvcc.exe"
+          $cu = Join-Path $t "smoke.cu"
+          $obj = Join-Path $t "smoke.obj"
+          $exe = Join-Path $t "smoke.exe"
+
+          # codegen path: cicc + libdevice + ptxas for the target arch (this is what a missing nvvm breaks)
+          & $nvcc -arch=sm_120 -O3 -c $cu -o $obj
+          if ($LASTEXITCODE -ne 0) { throw "nvcc compile for sm_120 failed ($LASTEXITCODE): cicc/libdevice/ptxas are not assembled correctly" }
+
+          # link path: the same absolute .lib paths CMake hands nvcc (CUDA::cudart / CUDA::cublas targets)
+          & $nvcc -o $exe $obj (Join-Path $env:CUDA_PATH "lib\x64\cudart.lib") (Join-Path $env:CUDA_PATH "lib\x64\cublas.lib") (Join-Path $env:CUDA_PATH "lib\x64\cublasLt.lib")
+          if ($LASTEXITCODE -ne 0) { throw "nvcc link failed ($LASTEXITCODE): lib/x64 import libraries are not usable" }
+          "smoke.exe built: $((Get-Item $exe).Length) bytes"
 
       - name: Build the engine package
+        shell: pwsh
         run: |
           $env:STRATA_CMAKE_EXTRA = "-DSTRATA_GEOMETRY=$env:GEOMETRY"
           python tools\packaging\build_cuda_windows.py $env:VARIANT
           if ($LASTEXITCODE -ne 0) { throw "build_cuda_windows.py failed" }
 
       - name: Pack the artifact
+        shell: pwsh
         run: |
           $dir = Get-ChildItem -Directory "out-engine-win-*" | Select-Object -First 1
           if (-not $dir) { throw "no package folder produced" }
           Get-Content (Join-Path $dir.FullName "BUILD.json")
+          Get-ChildItem -Recurse -File $dir.FullName | ForEach-Object { "  {0,10:N0} KB  {1}" -f ($_.Length/1KB), $_.Name }
           Compress-Archive -Path "$($dir.FullName)\*" -DestinationPath "engine-$env:GEOMETRY-$env:VARIANT-windows.zip" -Force
+          "zip: $((Get-Item "engine-$env:GEOMETRY-$env:VARIANT-windows.zip").Length) bytes"
 
       - name: Upload engine package
         uses: actions/upload-artifact@v4
@@ -97,3 +205,18 @@ jobs:
           name: strata-engine-${{ inputs.geometry }}-${{ inputs.variant }}-windows
           path: engine-*.zip
           retention-days: 30
+
+      - name: Dump build logs (on failure)
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-PSDrive C | ForEach-Object { "disk free: $([math]::Round($_.Free/1GB,1)) GB" }
+          foreach ($d in (Get-ChildItem -Directory -Filter "build-*" -ErrorAction SilentlyContinue)) {
+            Write-Host "=== $($d.FullName)"
+            Get-ChildItem -Path $d.FullName -Recurse -File -Include "CMakeConfigureLog.yaml", "*.log", "*.txt" -ErrorAction SilentlyContinue |
+              Select-Object -First 15 | ForEach-Object {
+                Write-Host "--- $($_.FullName) ($($_.Length) bytes)"
+                Get-Content $_.FullName -Tail 80 -ErrorAction SilentlyContinue
+              }
+          }
+          foreach ($f in @("CMakeLists.txt", "tools/packaging/package_engine.py")) { "note: $f present: $(Test-Path $f)" }
