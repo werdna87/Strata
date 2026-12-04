@@ -39,6 +39,12 @@ on:
         description: "true keeps the Release a draft"
         required: false
         default: "true"
+      macos_image:
+        description: "Runner image for the two macOS jobs"
+        required: false
+        # macos-26 exists but GitHub has cancelled every macos-metal job on it for this account after 15 minutes with
+        # zero steps (no runner placed). macos-latest is the arm64 image that actually gets a runner.
+        default: "macos-latest"
 
 permissions:
   contents: write
@@ -410,7 +416,7 @@ jobs:
   macos-metal:
     needs: meta
     if: inputs.targets == 'all' || contains(inputs.targets, 'macos-metal')
-    runs-on: macos-26
+    runs-on: ${{ inputs.macos_image }}
     timeout-minutes: 120
     env:
       SHAPE: ${{ inputs.geometry }}
@@ -707,7 +713,7 @@ jobs:
   terminal-macos:
     needs: [meta, macos-metal]
     if: inputs.targets == 'all' || contains(inputs.targets, 'terminal')
-    runs-on: macos-26
+    runs-on: ${{ inputs.macos_image }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -751,7 +757,7 @@ jobs:
     # public half is committed in terminal/strata_control/update_keys.json, so a Strata installed from this fork verifies
     # the feed with no environment variable and its Update buttons read this Release, not upstream's.
     needs: [meta, windows-cuda, linux-cuda, linux-arm-cuda, macos-metal, linux-hip, linux-sycl, terminal, terminal-macos]
-    if: always() && needs.meta.result == 'success' && contains(inputs.targets, 'release')
+    if: always() && needs.meta.result == 'success' && (inputs.targets == 'all' || contains(inputs.targets, 'release'))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
