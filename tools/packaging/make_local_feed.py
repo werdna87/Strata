@@ -76,6 +76,7 @@ def main(argv=None) -> int:
     shutil.rmtree(out, ignore_errors=True)
     (out / "engine").mkdir(parents=True)
     (out / "control").mkdir(parents=True)
+    (out / "shapes").mkdir(parents=True)          # .entry.json files of the model-shape engines (feed member shape_engines)
     version = a.version
     with tempfile.TemporaryDirectory(prefix="strata-feed-") as tmp:
         tmpdir = Path(tmp)
@@ -97,12 +98,21 @@ def main(argv=None) -> int:
             shutil.copytree(pkg, copy, symlinks=True)
             ft.sign_package(copy, key)
             entry = ft.pack_engine(copy, out / "engine", url_prefix="" if a.flat else "engine/")
-            print(f"engine {entry['platform']}-{entry['backend']} {entry['version']}: {entry['size'] // 1048576} MB")
+            where = "shape_engines" if entry.get("shape") else "engine"
+            print(f"engine {entry['platform']}-{entry['backend']} {entry['version']}: {entry['size'] // 1048576} MB -> feed member {where}")
+            if entry.get("shape"):
+                # an engine built for one model shape (package_engine.py --shape) is its own component: its entry goes to
+                # shapes/ so build_feed lists it under shape_engines and `strata update` never picks it as THE engine
+                base = Path(entry["url"]).name                      # pack_engine names the entry <archive>.entry.json
+                shutil.move(str(out / "engine" / (base + ".entry.json")), str(out / "shapes" / (base + ".entry.json")))
             shutil.rmtree(copy.parent, ignore_errors=True)
+        shapes = sorted((out / "shapes").glob("*.entry.json"))
     for pack in a.drafter:
         entry = ft.pack_drafter(pack, out / "drafters", version="1", backends=["metal"], url_prefix="drafters/")
         print(f"drafter {entry['name']}: {entry['size'] // 1048576} MB")
-    ft.build_feed(out, key=key, sequence=a.sequence, channel=a.channel, engine_dir=out / "engine" if a.engine else None,
+    plain = sorted((out / "engine").glob("*.entry.json"))      # engines with no shape: the feed's `engine` member
+    ft.build_feed(out, key=key, sequence=a.sequence, channel=a.channel, engine_dir=out / "engine" if plain else None,
+                  shapes_dir=out / "shapes" if shapes else None,
                   control_dir=out / "control" if a.terminal else None,
                   drafters_dir=out / "drafters" if a.drafter else None)
     if any("linux-aarch64" in p.name for p in (out / "control").glob("*.entry.json")):       # the Linux ARM64 Terminal reads its own feed file (same bytes here)

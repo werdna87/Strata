@@ -153,6 +153,67 @@ class VersionBand(unittest.TestCase):
         self.assertNotIn("geometry", fork_identity.engine_notes())
 
 
+class ShapeFeedRouting(unittest.TestCase):
+    """An engine built for one model shape (``package_engine.py --shape q4_lite``) is its own component: the feed must
+    list it under ``shape_engines``, never under ``engine`` — otherwise ``strata update`` picks it as THE engine and
+    replaces the engine the user's running model needs. Found on the fork's first published feed, which had all ten
+    q4_lite packages in ``engine``.
+    """
+
+    def _package(self, folder: Path, shape: str) -> Path:
+        import hashlib
+        folder.mkdir(parents=True, exist_ok=True)
+        exe = folder / "strata"
+        exe.write_bytes(b"#!/bin/sh\necho strata\n")
+        exe.chmod(0o755)
+        digest = hashlib.sha256(exe.read_bytes()).hexdigest()
+        manifest = {"schema_version": 2, "id": ("strata-" + shape.replace("_", "-")) if shape else ec.COMPONENT_ID,
+                    "name": ("strata-" + shape.replace("_", "-")) if shape else ec.COMPONENT_ID,
+                    "version": "9.1.73.20261204000000", "platform": "linux-x86_64", "backend": "cuda",
+                    "variant": "cuda13", "archs": ["sm_120"], "min_driver": {}, "build_id": "abc+werdna87/q4",
+                    "entrypoint": "strata", "notes": "werdna87/q4 personal build", "shape": shape,
+                    "files": [{"path": "strata", "sha256": digest, "bytes": exe.stat().st_size}]}
+        (folder / ec.MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
+        return folder
+
+    def test_a_shape_engine_goes_to_shape_engines_and_not_to_the_engine_member(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            feed = root / "feed"
+            self._package(root / "pkg-shape", "q4_lite")
+            rc = make_local_feed.main(["--out", str(feed), "--keys", str(root / "keys"), "--flat",
+                                       "--url", "https://github.com/werdna87/Strata/releases/latest/download",
+                                       "--sequence", "1", "--engine", str(root / "pkg-shape")])
+            self.assertEqual(rc, 0)
+            raw = json.loads((feed / "strata-feed.json").read_text(encoding="utf-8"))
+            self.assertNotIn("engine", raw)                                   # nothing for `strata update` to swap
+            self.assertEqual(len(raw["shape_engines"]["packages"]), 1)
+            self.assertEqual(raw["shape_engines"]["packages"][0]["shape"], "q4_lite")
+            # this test signs with a throwaway key, so trust it beside the shipped ones (the fork's real feed verifies
+            # with terminal/strata_control/update_keys.json alone — ShippedFeedKeys covers that)
+            os.environ["STRATA_UPDATE_TRUSTED_KEYS"] = str(feed / "test-trust.json")
+            try:
+                doc = feedmod.fetch(str(feed / "strata-feed.json"), signing.load_trusted_keys())
+            finally:
+                os.environ.pop("STRATA_UPDATE_TRUSTED_KEYS", None)
+            self.assertEqual(len(doc.engine), 0)
+            self.assertEqual([e.shape for e in doc.shape_engines], ["q4_lite"])
+            self.assertEqual(doc.shape_engines[0].url, raw["shape_engines"]["packages"][0]["url"])
+
+    def test_an_engine_with_no_shape_still_populates_the_engine_member(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            feed = root / "feed"
+            self._package(root / "pkg-plain", "")
+            rc = make_local_feed.main(["--out", str(feed), "--keys", str(root / "keys"), "--flat",
+                                       "--url", "https://github.com/werdna87/Strata/releases/latest/download",
+                                       "--sequence", "1", "--engine", str(root / "pkg-plain")])
+            self.assertEqual(rc, 0)
+            raw = json.loads((feed / "strata-feed.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(raw["engine"]["packages"]), 1)
+            self.assertNotIn("shape_engines", raw)
+
+
 class VersionLine(unittest.TestCase):
     def test_dash_dash_version_names_the_fork_after_the_build_number(self):
         out = subprocess.run([sys.executable, str(ROOT / "strata.py"), "--version"], capture_output=True, text=True,
