@@ -1,0 +1,12 @@
+name: q4 macOS runner probe
+on: workflow_dispatch
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [macos-latest, macos-14, macos-26]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 12
+    steps:
+      - run: echo "image=${{ matrix.image }}"; sw_vers; xcodebuild -version | head -2; uname -m
