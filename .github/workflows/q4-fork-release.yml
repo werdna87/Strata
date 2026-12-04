@@ -772,7 +772,11 @@ jobs:
                 --sequence "$(date -u +%Y%m%d%H%M%S)" --channel stable
                 --version "${{ needs.meta.outputs.ver }}")
           for d in pkgs/*/; do args+=(--engine "$d"); done
-          for t in dist/strata-terminal-*; do [ -e "$t" ] && args+=(--terminal "$t"); done
+          # the Terminal artifact holds the archive *and* its .manifest.json, so a bare
+          # `dist/strata-terminal-*` glob hands tarfile a JSON file ("not a gzip file") — pick archives by extension
+          n=0
+          while IFS= read -r t; do args+=(--terminal "$t"); n=$((n+1)); done < <(find dist -maxdepth 2 -type f -name 'strata-terminal-*.tar.gz' | sort)
+          echo "terminal archives in the feed: $n"
           python3 tools/packaging/make_local_feed.py "${args[@]}"
           echo "--- feed ---"
           find feed -maxdepth 2 -type f -printf "  %10s  %p\n" | sort -k2
