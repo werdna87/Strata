@@ -785,6 +785,9 @@ jobs:
           find feed -maxdepth 2 -type f -printf "  %10s  %p\n" | sort -k2
       - name: Publish the Release on this fork
         env:
+          # gh refuses to run inside Actions without this: "To use GitHub CLI in a GitHub Actions workflow, set the
+          # GH_TOKEN environment variable" (exit 4). The job's permissions block grants contents: write.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.meta.outputs.tag }}
           VER: ${{ needs.meta.outputs.ver }}
           SHORT: ${{ needs.meta.outputs.short }}
