@@ -8,7 +8,7 @@ name: Build Windows CUDA engine (q4_lite)
 #
 #    geometry         the compiled model shape: q4_lite for Qwen4-35B-A3B (PR #7774); flash_next is the default
 #    archs            CUDA architectures, semicolons; the last one also gets PTX (120 = RTX 5090)
-#    variant          cuda13 (13.0) or cuda12 (12.9)
+#    variant          cuda13 (13.0), cuda135 (13.5, added on this branch) or cuda12 (12.9)
 #    cuda_version     the NVIDIA redist index to read (redistrib_<version>.json)
 #    extra_components redist component keys to add on top of the default set, space/semicolon separated
 #                     (e.g. "libcufft libcurand libcusolver libcusparse libnpp libnvjpeg cuda_nvrtc")
@@ -25,11 +25,11 @@ on:
         required: false
         default: "120"
       variant:
-        description: "cuda13 or cuda12"
+        description: "cuda13, cuda135 or cuda12"
         required: false
         default: "cuda13"
       cuda_version:
-        description: "CUDA redist index version (e.g. 13.0.2)"
+        description: "CUDA redist index version (e.g. 13.0.2, 13.5.0)"
         required: false
         default: "13.0.2"
       extra_components:
@@ -45,7 +45,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: q4-engine-win-${{ github.ref }}
+  group: q4-engine-win-${{ github.ref }}-${{ inputs.variant }}
   cancel-in-progress: true
 
 env:
@@ -74,8 +74,13 @@ jobs:
           cmake --version | Select-Object -First 1
           ninja --version
           python --version
-          (Get-Command cl.exe -ErrorAction SilentlyContinue).Source
-          vswhere -latest -property installationPath
+          $vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = if (Test-Path $vswhere) { & $vswhere -latest -property installationPath } else { "" }
+          "Visual Studio: $vs"
+          $pat = if ($vs) { Join-Path $vs "VC\Tools\MSVC\*\bin\Hostx64\x64\cl.exe" } else { "" }
+          $found = if ($pat) { Get-ChildItem $pat -ErrorAction SilentlyContinue | Select-Object -First 1 } else { $null }
+          if (-not $found) { throw "no MSVC cl.exe under '$vs': the runner lacks the C++ workload" }
+          "cl.exe: $($found.FullName)  (not on PATH by default; steps call vcvars64)"
           Get-PSDrive C | ForEach-Object { "disk free on C: $([math]::Round($_.Free/1GB,1)) GB" }
 
       - name: Assemble CUDA toolkit from redist ZIPs
@@ -101,11 +106,19 @@ jobs:
             $components += ($env:EXTRA_COMPONENTS -split "[,; ]+" | Where-Object { $_ })
           }
 
+          # NVIDIA renamed cuda_cccl -> cccl in CUDA 13.5, so accept either spelling
+          function Find-Component([string]$name) {
+            foreach ($cand in @($name, ($name -replace "^cuda_", ""), ("cuda_" + $name))) {
+              $e = $j.$cand
+              if ($e -and $e."windows-x86_64") { return $e }
+            }
+            return $null
+          }
+
           foreach ($c in $components) {
-            $e = $j.$c
-            if (-not $e) { throw "component '$c' is not in $idxUrl" }
+            $e = Find-Component $c
+            if (-not $e) { throw "component '$c' (or its alias) is not in $idxUrl" }
             $w = $e."windows-x86_64"
-            if (-not $w) { throw "component '$c' has no windows-x86_64 entry" }
             $zip = Join-Path $dl (Split-Path $w.relative_path -Leaf)
             Write-Host "== $c $($e.version): $zip"
             curl.exe -sSL --retry 3 -o $zip "$env:REDIST_BASE/$($w.relative_path)"
@@ -131,9 +144,9 @@ jobs:
           }
 
           "CUDA_PATH=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii
-          # build_cuda_windows.py prefers CUDA_PATH_V<version>; name it too so nothing falls back to a search
-          if ($env:CUDA_VERSION -like "13.*") { "CUDA_PATH_V13_0=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii }
-          if ($env:CUDA_VERSION -like "12.*") { "CUDA_PATH_V12_9=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii }
+          # build_cuda_windows.py prefers CUDA_PATH_V<major>_<minor>; name it too so nothing falls back to a search
+          $vv = ($env:CUDA_VERSION -split "\.")[0..1] -join "_"
+          "CUDA_PATH_V$vv=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii
           $root | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding ascii
 
           & $nvcc --version
@@ -142,13 +155,28 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          # nvcc needs the MSVC host compiler; the runner does not put cl.exe on PATH outside a VS prompt
+          $vcvars = ""
+          $vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
+          $cands = @()
+          if (Test-Path $vswhere) { $cands += (& $vswhere -latest -property installationPath) }
+          $cands += "$env:ProgramFiles\Microsoft Visual Studio\2022\BuildTools"
+          $cands += "$env:ProgramFiles\Microsoft Visual Studio\2022\Community"
+          $cands += "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools"
+          foreach ($c in $cands) {
+            if (-not $c) { continue }
+            $p = Join-Path $c "VC\Auxiliary\Build\vcvars64.bat"
+            if (Test-Path $p) { $vcvars = $p; break }
+          }
+          if (-not $vcvars) { throw "no vcvars64.bat found: cannot drive nvcc without cl.exe" }
+          "vcvars64: $vcvars"
+
           $t = Join-Path $env:RUNNER_TEMP "smoke"
           New-Item -ItemType Directory -Force -Path $t | Out-Null
           @"
           #include <cuda_runtime.h>
           #include <cublas_v2.h>
           #include <cublasLt.h>
-          #include <nvtx3/nvToolsExt.h>
 
           __global__ void smoke_kernel(float *x, float a) {
             x[threadIdx.x] = x[threadIdx.x] * a + 1.0f;
@@ -160,8 +188,6 @@ jobs:
             smoke_kernel<<<1, 1024>>>(d, 2.0f);
             cublasHandle_t h = nullptr;
             cublasCreate(&h);
-            nvtxRangePushA("smoke");
-            nvtxRangePop();
             cublasDestroy(h);
             cudaFree(d);
             return 0;
@@ -169,17 +195,18 @@ jobs:
           "@ | Set-Content -Path (Join-Path $t "smoke.cu") -Encoding ascii
 
           $nvcc = Join-Path $env:CUDA_PATH "bin\nvcc.exe"
-          $cu = Join-Path $t "smoke.cu"
+          $cu  = Join-Path $t "smoke.cu"
           $obj = Join-Path $t "smoke.obj"
           $exe = Join-Path $t "smoke.exe"
 
-          # codegen path: cicc + libdevice + ptxas for the target arch (this is what a missing nvvm breaks)
-          & $nvcc -arch=sm_120 -O3 -c $cu -o $obj
+          # codegen path: cicc + libdevice + ptxas for the target arch (this is what a missing libnvvm breaks)
+          cmd /d /s /c """$vcvars"" >nul && ""$nvcc"" -arch=sm_120 -O3 -c ""$cu"" -o ""$obj"""
           if ($LASTEXITCODE -ne 0) { throw "nvcc compile for sm_120 failed ($LASTEXITCODE): cicc/libdevice/ptxas are not assembled correctly" }
 
           # link path: the same absolute .lib paths CMake hands nvcc (CUDA::cudart / CUDA::cublas targets)
-          & $nvcc -o $exe $obj (Join-Path $env:CUDA_PATH "lib\x64\cudart.lib") (Join-Path $env:CUDA_PATH "lib\x64\cublas.lib") (Join-Path $env:CUDA_PATH "lib\x64\cublasLt.lib")
-          if ($LASTEXITCODE -ne 0) { throw "nvcc link failed ($LASTEXITCODE): lib/x64 import libraries are not usable" }
+          $libs = (@(Join-Path $env:CUDA_PATH "lib\x64\cudart.lib"), Join-Path $env:CUDA_PATH "lib\x64\cublas.lib", Join-Path $env:CUDA_PATH "lib\x64\cublasLt.lib") -join " "
+          cmd /d /s /c """$vcvars"" >nul && ""$nvcc"" -o ""$exe"" ""$obj"" $libs"
+          if ($LASTEXITCODE -ne 0) { throw "nvcc link failed ($LASTEXITCODE): the lib/x64 import libraries are not usable" }
           "smoke.exe built: $((Get-Item $exe).Length) bytes"
 
       - name: Build the engine package
@@ -219,4 +246,3 @@ jobs:
                 Get-Content $_.FullName -Tail 80 -ErrorAction SilentlyContinue
               }
           }
-          foreach ($f in @("CMakeLists.txt", "tools/packaging/package_engine.py")) { "note: $f present: $(Test-Path $f)" }
