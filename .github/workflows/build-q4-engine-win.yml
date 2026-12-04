@@ -1,0 +1,99 @@
+name: Build Windows CUDA engine (q4_lite)
+
+# Personal build workflow, not part of the project's CI.
+# Runs the release's own packaging script (tools/packaging/build_cuda_windows.py) on a
+# GitHub-hosted Windows runner with a freshly installed CUDA toolkit, and uploads the
+# resulting engine package as an artifact you can download and point an instance at.
+#
+#    geometry  the compiled model shape: q4_lite for Qwen4-35B-A3B (PR #7774), flash_next is the default
+#    archs     CUDA architectures, semicolons; the last one also gets PTX (120 = RTX 5090)
+#    variant   cuda13 (13.0) or cuda12 (12.9)
+
+on:
+  workflow_dispatch:
+    inputs:
+      geometry:
+        description: "Compiled geometry (-DSTRATA_GEOMETRY=...)"
+        required: false
+        default: "q4_lite"
+      archs:
+        description: "CUDA architectures (e.g. 120, or 75;86;89;120)"
+        required: false
+        default: "120"
+      variant:
+        description: "cuda13 or cuda12"
+        required: false
+        default: "cuda13"
+      cuda_url:
+        description: "CUDA Windows network installer"
+        required: false
+        default: "https://developer.download.nvidia.com/compute/cuda/13.0.2/network_installers/cuda_13.0.2_windows_network.exe"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: q4-engine-win-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 360
+    env:
+      GEOMETRY: ${{ inputs.geometry }}
+      ARCHS: ${{ inputs.archs }}
+      VARIANT: ${{ inputs.variant }}
+      CUDA_URL: ${{ inputs.cuda_url }}
+      BUILD_JOBS: "4"
+      STRATA_KEEP_SYMBOLS: "0"
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Show toolchain
+        run: |
+          cmake --version | Select-Object -First 1
+          ninja --version
+          python --version
+          (Get-Command cl.exe -ErrorAction SilentlyContinue).Source
+          vswhere -latest -property installationPath
+
+      - name: Install CUDA toolkit
+        run: |
+          curl.exe -sSL -o "$env:RUNNER_TEMP\cuda.exe" "$env:CUDA_URL"
+          if (-not (Test-Path "$env:RUNNER_TEMP\cuda.exe")) { throw "download failed" }
+          # silent component install; names are the toolkit's dev components
+          $components = @(
+            "cudart_dev_13.0", "nvcc_dev_13.0", "cublas_dev_13.0", "curand_dev_13.0",
+            "cufft_dev_13.0", "cusolver_dev_13.0", "cusparse_dev_13.0", "npp_dev_13.0",
+            "nvjpeg_dev_13.0", "nvtx_dev_13.0", "visual_studio_integration_13.0"
+          )
+          & "$env:RUNNER_TEMP\cuda.exe" -s ($components -join " ") | Out-Null
+          $nvcc = Get-ChildItem "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\*\bin\nvcc.exe" | Select-Object -First 1
+          if (-not $nvcc) { throw "nvcc not installed" }
+          $env:CUDA_PATH = $nvcc.Directory.Parent.FullName
+          "CUDA_PATH=$env:CUDA_PATH" >> $env:GITHUB_ENV
+          & $nvcc.FullName --version
+
+      - name: Build the engine package
+        run: |
+          $env:STRATA_CMAKE_EXTRA = "-DSTRATA_GEOMETRY=$env:GEOMETRY"
+          python tools\packaging\build_cuda_windows.py $env:VARIANT
+          if ($LASTEXITCODE -ne 0) { throw "build_cuda_windows.py failed" }
+
+      - name: Pack the artifact
+        run: |
+          $dir = Get-ChildItem -Directory "out-engine-win-*" | Select-Object -First 1
+          if (-not $dir) { throw "no package folder produced" }
+          Get-Content (Join-Path $dir.FullName "BUILD.json")
+          Compress-Archive -Path "$($dir.FullName)\*" -DestinationPath "engine-$env:GEOMETRY-$env:VARIANT-windows.zip" -Force
+
+      - name: Upload engine package
+        uses: actions/upload-artifact@v4
+        with:
+          name: strata-engine-${{ inputs.geometry }}-${{ inputs.variant }}-windows
+          path: engine-*.zip
+          retention-days: 30
