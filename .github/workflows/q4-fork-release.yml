@@ -499,8 +499,21 @@ jobs:
           # rocm/dev-ubuntu-24.04 ships the compiler but not the BLAS development packages, and
           # engine/cmake/hip_backend.cmake does find_package(hipblas CONFIG REQUIRED) — configure died with
           # "Could not find a package configuration file provided by hipblas" without them.
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates cmake ninja-build python3 python3-pip patchelf
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates cmake ninja-build python3 python3-pip patchelf rocm-device-libs
           DEBIAN_FRONTEND=noninteractive apt-get install -y hip-dev hipblas-dev hipblaslt-dev rocblas-dev
+          # clang cannot compile a single HIP file without the ROCm device library (amdgcn bitcode):
+          #   clang++: error: cannot find ROCm device library; provide its path via '--rocm-path' or '--rocm-device-lib-path'
+          # The rocm/dev image does not ship it, and CMake passes --rocm-device-lib-path=/opt/rocm/lib/llvm/amdgcn/bitcode
+          # while rocm-device-libs installs the bitcode under /opt/rocm-7.2.4/lib/llvm/lib/clang/22/lib/amdgcn/bitcode.
+          # Bridge that path so the compiler flag resolves.
+          blib=$(find -L /opt/rocm -type d -path '*/amdgcn/bitcode' 2>/dev/null | head -1)
+          [ -n "$blib" ] || { echo "no amdgcn/bitcode directory after installing rocm-device-libs"; exit 1; }
+          if [ ! -d /opt/rocm/lib/llvm/amdgcn/bitcode ]; then
+            mkdir -p /opt/rocm/lib/llvm/amdgcn
+            ln -s "$blib" /opt/rocm/lib/llvm/amdgcn/bitcode
+            echo "linked /opt/rocm/lib/llvm/amdgcn/bitcode -> $blib"
+          fi
+          echo "--- device library:"; ls /opt/rocm/lib/llvm/amdgcn/bitcode | head -4
           # The dev packages install cmake config files, but ROCm 7.2.4 puts them under /opt/rocm-7.2.4 and
           # /opt/rocm is a symlink there — plain `find` does not follow it, so my first probe found nothing.
           # Verified from the packages themselves: hipblas-dev ships
