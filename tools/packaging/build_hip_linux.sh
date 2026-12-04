@@ -92,8 +92,16 @@ BINS=("$OUT/b/strata" "$OUT/bh/bin/strata-vision-hip")
 LLVMTARGET="$CORE/lib/llvm/lib/$(uname -m)-unknown-linux-gnu"
 LLVMSEARCH=(--search "$CORE/lib/llvm/lib")
 [ -d "$LLVMTARGET" ] && LLVMSEARCH+=(--search "$LLVMTARGET")   # ROCm 10.2+ LLVM 24 per-target runtime directory
+# ROCm's own runtime libraries import five distribution libraries that binary_deps.py does not count as a base
+# system (its list is glibc + libgcc_s + libstdc++ only), so packaging the stage refused:
+#   libamd_comgr.so.3 needs libz.so.1 / libzstd.so.1
+#   libhsa-runtime64.so.1 needs libdrm.so.2 / libelf.so.1 / libnuma.so.1
+# A full ROCm install carries these in lib/rocm_sysdeps; the rocm/dev container has them in /usr/lib and ldd finds
+# them, so collect_libs would leave them to the OS and a clean Linux box could not start the engine. Bundle them.
+HIPSYS=(--bundle-system 'libz.so.1' --bundle-system 'libzstd.so.1' --bundle-system 'libdrm.so.2'
+        --bundle-system 'libelf.so.1' --bundle-system 'libnuma.so.1')
 for b in "${BINS[@]}"; do
-  python3 tools/packaging/collect_libs.py --binary "$b" --search "$LIBW/lib" --search "$HP/lib" --search "$CORE/lib" "${LLVMSEARCH[@]}" ${SYSDEPS:+--search "$HP/lib/rocm_sysdeps/lib"} \
+  python3 tools/packaging/collect_libs.py --binary "$b" --search "$LIBW/lib" --search "$HP/lib" --search "$CORE/lib" "${LLVMSEARCH[@]}" "${HIPSYS[@]}" ${SYSDEPS:+--search "$HP/lib/rocm_sysdeps/lib"} \
     --also 'libamd_comgr.so*' --also 'libhiprtc*.so*' --out "$STAGE" \
     "${DATA[@]}" >> "$OUT/collect.log" 2>&1
   chk $? "collected for $(basename "$b")"
